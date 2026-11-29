@@ -489,8 +489,10 @@ export default function App() {
           setCloudSyncStatus('error');
           setCloudErrorDetail(
             firstErr?.status === 404 || (firstErr?.reason || '').includes('app_store')
-              ? 'Chưa tạo bảng app_store trong SQL Editor của Supabase'
-              : (firstErr?.reason || 'Không kết nối được Supabase')
+              ? 'Chưa tạo bảng app_store (404) - Hãy chạy SQL tạo bảng trên Supabase'
+              : firstErr?.status === 401 || firstErr?.status === 403
+              ? `Sai khóa API hoặc bị chặn quyền RLS (${firstErr.status}): ${firstErr?.reason || ''}`
+              : `Lỗi Supabase (${firstErr?.status || 'Network'}): ${firstErr?.reason || 'Không kết nối được'}`
           );
           return;
         }
