@@ -1,7 +1,7 @@
 // @ts-nocheck
 import React, { useState, useMemo, useEffect } from 'react';
 import { 
-  Home, FileText, Users, Search, Plus, Eye, Edit, Trash2, 
+  Home, FileText, Users, Search, Plus, Eye, EyeOff, Edit, Trash2, KeyRound,
   FileDown, CheckCircle2, AlertCircle, Clock, CheckSquare, 
   ChevronLeft, FileDigit, ArrowDownToLine, 
   X, ShieldAlert, Printer, Filter, ArrowUpDown, FolderCheck,
@@ -337,6 +337,9 @@ export default function App() {
   const [importModal, setImportModal] = useState({ open: false, data: null });
   const [settlementModal, setSettlementModal] = useState({ open: false, data: null });
   const [userModal, setUserModal] = useState({ open: false, data: null });
+  const [passwordModal, setPasswordModal] = useState({ open: false, targetUser: null, oldPassword: '', newPassword: '', confirmPassword: '' });
+  const [visiblePasswords, setVisiblePasswords] = useState({});
+  const [modalShowPassword, setModalShowPassword] = useState(false);
   const [orderModal, setOrderModal] = useState({ open: false, data: null, errors: {} });
   const [taskModal, setTaskModal] = useState({ open: false, data: null });
   const [subtaskUpdateModal, setSubtaskUpdateModal] = useState({ open: false, taskId: null, subtask: null });
@@ -867,14 +870,62 @@ export default function App() {
 
   // --- USER MANAGEMENT ---
   const handleSaveUser = (userData) => {
+    const trimmedUsername = (userData.username || '').trim();
+    if (!trimmedUsername) {
+      showToast('Vui lòng nhập tên đăng nhập!', 'error');
+      return;
+    }
+    const isDuplicate = users.some(u => u.id !== userData.id && u.username.toLowerCase() === trimmedUsername.toLowerCase());
+    if (isDuplicate) {
+      showToast('Tên đăng nhập này đã tồn tại!', 'error');
+      return;
+    }
+    if (!userData.password || !userData.password.trim()) {
+      showToast('Vui lòng nhập mật khẩu cho tài khoản!', 'error');
+      return;
+    }
+
     if (userData.id) {
-      setUsers(prev => prev.map(u => u.id === userData.id ? { ...u, ...userData } : u));
+      setUsers(prev => prev.map(u => u.id === userData.id ? { ...u, ...userData, username: trimmedUsername } : u));
+      if (currentUser?.id === userData.id) {
+        setCurrentUser(prev => ({ ...prev, ...userData, username: trimmedUsername }));
+      }
       showToast('Cập nhật tài khoản thành công!');
     } else {
-      setUsers(prev => [...prev, { ...userData, id: 'user-' + Date.now() }]);
+      setUsers(prev => [...prev, { ...userData, username: trimmedUsername, id: 'user-' + Date.now() }]);
       showToast('Tạo tài khoản mới thành công!');
     }
     setUserModal({ open: false, data: null });
+    setModalShowPassword(false);
+  };
+
+  const handleChangePassword = (e) => {
+    e.preventDefault();
+    const { targetUser, oldPassword, newPassword, confirmPassword } = passwordModal;
+    if (!targetUser) return;
+
+    const isSelfChange = targetUser.id === currentUser?.id;
+    const isAdminResettingOther = currentUser?.role === 'ADMIN' && !isSelfChange;
+
+    if (!isAdminResettingOther && oldPassword !== targetUser.password) {
+      showToast('Mật khẩu hiện tại không chính xác!', 'error');
+      return;
+    }
+    if (!newPassword || newPassword.trim().length < 3) {
+      showToast('Mật khẩu mới phải có ít nhất 3 ký tự!', 'error');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      showToast('Xác nhận mật khẩu mới không khớp!', 'error');
+      return;
+    }
+
+    setUsers(prev => prev.map(u => u.id === targetUser.id ? { ...u, password: newPassword.trim() } : u));
+    if (isSelfChange) {
+      setCurrentUser(prev => ({ ...prev, password: newPassword.trim() }));
+    }
+    setPasswordModal({ open: false, targetUser: null, oldPassword: '', newPassword: '', confirmPassword: '' });
+    showToast(`Đã đổi mật khẩu cho tài khoản "${targetUser.username}" thành công!`);
   };
 
   const handleSort = (key) => {
@@ -1075,7 +1126,7 @@ export default function App() {
         </div>
 
         {/* User Switcher / Profile */}
-        <div className="p-2 border-t border-slate-800">
+        <div className="p-2 border-t border-slate-800 space-y-1.5">
           <div className="p-2 rounded-xl bg-slate-800/50 border border-slate-700/50 flex items-center gap-2.5">
             <div className="w-7 h-7 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center justify-center text-xs font-bold shrink-0">
               {currentUser?.username?.charAt(0).toUpperCase()}
@@ -1099,6 +1150,24 @@ export default function App() {
               </select>
             </div>
           </div>
+
+          <button
+            onClick={() => {
+              const latestMe = users.find(u => u.id === currentUser?.id) || currentUser;
+              setPasswordModal({
+                open: true,
+                targetUser: latestMe,
+                oldPassword: '',
+                newPassword: '',
+                confirmPassword: ''
+              });
+            }}
+            className="w-full flex items-center justify-center md:justify-start gap-2 px-3 py-2 rounded-xl bg-slate-800/60 hover:bg-slate-800 border border-slate-700/60 text-xs text-slate-300 hover:text-amber-400 transition-colors"
+            title="Đổi mật khẩu cá nhân"
+          >
+            <KeyRound size={14} className="shrink-0 text-amber-400" />
+            <span className="hidden md:block truncate">Đổi mật khẩu</span>
+          </button>
         </div>
       </aside>
 
@@ -2079,20 +2148,20 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Audit History Log */}
+                {/* Order Change History */}
                 <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-                  <h3 className="text-sm font-semibold text-slate-200 flex items-center gap-2 mb-3">
-                    <History size={16} className="text-amber-400" />
-                    <span>Lịch sử thay đổi thông tin đơn hàng ({(activeOrder.history || []).length})</span>
+                  <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2 mb-3">
+                    <History size={16} className="text-blue-400" />
+                    <span>Lịch sử cập nhật & thay đổi thông tin đơn hàng</span>
                   </h3>
-                  <div className="space-y-2">
+                  <div className="space-y-2 text-xs">
                     {(activeOrder.history || []).map((h) => (
-                      <div key={h.id} className="p-3 rounded-xl bg-slate-950/70 border border-slate-800/80 text-xs">
-                        <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1">
-                          <span className="font-semibold text-blue-400">{h.action} — {h.userName}</span>
-                          <span>{h.timestamp}</span>
+                      <div key={h.id} className="p-3 rounded-xl bg-slate-950/60 border border-slate-800/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                          <span className="font-semibold text-blue-400">{h.userName}</span> — <span className="font-medium text-slate-200">{h.action}</span>
+                          <p className="text-[11px] text-slate-400 mt-1">{h.details}</p>
                         </div>
-                        <p className="text-slate-300 leading-relaxed">{h.details}</p>
+                        <span className="text-[11px] text-slate-500 shrink-0">{h.timestamp}</span>
                       </div>
                     ))}
                   </div>
@@ -2101,179 +2170,199 @@ export default function App() {
             );
           })()}
 
-          {/* VIEW 4: USER MANAGEMENT (ADMIN ONLY) */}
+          {/* VIEW 4: USER MANAGEMENT & PASSWORD VIEWER (ADMIN ONLY) */}
           {view === 'users' && currentUser?.role === 'ADMIN' && (
-            <div className="max-w-4xl mx-auto bg-slate-900 border border-slate-800 rounded-2xl p-5">
-              <div className="flex items-center justify-between mb-4">
+            <div className="max-w-5xl mx-auto bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-sm font-semibold text-slate-100">Quản lý Tài khoản & Giao việc</h2>
-                  <p className="text-xs text-slate-400 mt-0.5">Nhân viên (STAFF) sẽ thấy và toàn quyền cập nhật tiến độ các hợp đồng được Admin giao việc.</p>
+                  <h2 className="text-sm font-semibold text-slate-100">Danh sách Tài khoản & Phân quyền</h2>
+                  <p className="text-xs text-slate-400">Quản trị viên có thể xem toàn bộ mật khẩu, tạo tài khoản mới và cấp lại mật khẩu cho nhân viên.</p>
                 </div>
-                <button
-                  onClick={() => setUserModal({ open: true, data: { username: '', password: '123', fullName: '', role: 'STAFF' } })}
-                  className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium px-3 py-2 rounded-xl"
-                >
-                  <Plus size={14} /> Thêm nhân viên
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => {
+                      const allVisible = users.every(u => visiblePasswords[u.id]);
+                      if (allVisible) {
+                        setVisiblePasswords({});
+                      } else {
+                        const next = {};
+                        users.forEach(u => { next[u.id] = true; });
+                        setVisiblePasswords(next);
+                      }
+                    }}
+                    className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-medium px-3 py-1.5 rounded-xl"
+                  >
+                    {users.every(u => visiblePasswords[u.id]) ? <EyeOff size={14} /> : <Eye size={14} />}
+                    <span>{users.every(u => visiblePasswords[u.id]) ? 'Ẩn tất cả MK' : 'Hiện tất cả MK'}</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      setModalShowPassword(false);
+                      setUserModal({ open: true, data: { username: '', password: '', fullName: '', role: 'STAFF' } });
+                    }}
+                    className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium px-3 py-1.5 rounded-xl"
+                  >
+                    <Plus size={14} /> Thêm nhân viên
+                  </button>
+                </div>
               </div>
 
-              <table className="w-full text-xs text-left">
-                <thead className="text-[11px] text-slate-400 uppercase bg-slate-950 border-b border-slate-800">
-                  <tr>
-                    <th className="px-3 py-2.5">Tên đăng nhập</th>
-                    <th className="px-3 py-2.5">Họ và tên</th>
-                    <th className="px-3 py-2.5">Vai trò</th>
-                    <th className="px-3 py-2.5 text-center">Số HĐ được giao</th>
-                    <th className="px-3 py-2.5 text-center">Thao tác</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800">
-                  {users.map(u => {
-                    const assignedCount = contracts.filter(c => c.assignedTo === u.id).length;
-                    return (
-                      <tr key={u.id}>
-                        <td className="px-3 py-2.5 font-mono text-blue-400">{u.username}</td>
-                        <td className="px-3 py-2.5 text-slate-200">{u.fullName}</td>
-                        <td className="px-3 py-2.5">
-                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${
-                            u.role === 'ADMIN' ? 'bg-purple-500/15 text-purple-400 border border-purple-500/30' : 'bg-slate-800 text-slate-300'
-                          }`}>
-                            {u.role === 'ADMIN' ? 'Quản trị viên (Admin)' : 'Nhân viên (Tài khoản phụ)'}
-                          </span>
-                        </td>
-                        <td className="px-3 py-2.5 text-center font-semibold text-emerald-400">
-                          {assignedCount} HĐ
-                        </td>
-                        <td className="px-3 py-2.5 text-center">
-                          <button
-                            onClick={() => setUserModal({ open: true, data: u })}
-                            className="p-1.5 text-slate-400 hover:text-amber-400"
-                          >
-                            <Edit size={14} />
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="text-[11px] text-slate-400 uppercase bg-slate-950 border-b border-slate-800">
+                    <tr>
+                      <th className="px-4 py-2.5">Tên đăng nhập</th>
+                      <th className="px-4 py-2.5">Mật khẩu</th>
+                      <th className="px-4 py-2.5">Họ và tên</th>
+                      <th className="px-4 py-2.5">Vai trò</th>
+                      <th className="px-4 py-2.5">Số HĐ được giao</th>
+                      <th className="px-4 py-2.5 text-center">Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800">
+                    {users.map(u => {
+                      const assignedCount = contracts.filter(c => c.assignedTo === u.id).length;
+                      const isPassVisible = !!visiblePasswords[u.id];
+                      return (
+                        <tr key={u.id} className="hover:bg-slate-800/30">
+                          <td className="px-4 py-3 font-mono text-blue-400">{u.username}</td>
+                          <td className="px-4 py-3">
+                            <div className="inline-flex items-center gap-2 bg-slate-950 border border-slate-800 px-2.5 py-1 rounded-lg">
+                              <span className="font-mono text-amber-300">
+                                {isPassVisible ? (u.password || '---') : '••••••••'}
+                              </span>
+                              <button
+                                onClick={() => setVisiblePasswords(prev => ({ ...prev, [u.id]: !prev[u.id] }))}
+                                className="text-slate-400 hover:text-slate-200"
+                                title={isPassVisible ? 'Ẩn mật khẩu' : 'Xem mật khẩu'}
+                              >
+                                {isPassVisible ? <EyeOff size={13} /> : <Eye size={13} />}
+                              </button>
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 font-medium text-slate-200">{u.fullName}</td>
+                          <td className="px-4 py-3">
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-medium border ${
+                              u.role === 'ADMIN' ? 'bg-purple-500/15 text-purple-400 border-purple-500/30' : 'bg-slate-800 text-slate-300 border-slate-700'
+                            }`}>
+                              {u.role === 'ADMIN' ? 'Quản trị viên (Admin)' : 'Nhân viên'}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-slate-300">{assignedCount} hợp đồng</td>
+                          <td className="px-4 py-3 text-center">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                onClick={() => setPasswordModal({
+                                  open: true,
+                                  targetUser: u,
+                                  oldPassword: '',
+                                  newPassword: '',
+                                  confirmPassword: ''
+                                })}
+                                className="p-1.5 text-slate-400 hover:text-amber-400 bg-slate-950 rounded-lg border border-slate-800"
+                                title="Đổi mật khẩu tài khoản này"
+                              >
+                                <KeyRound size={13} />
+                              </button>
+                              <button
+                                onClick={() => {
+                                  setModalShowPassword(false);
+                                  setUserModal({ open: true, data: { ...u } });
+                                }}
+                                className="p-1.5 text-slate-400 hover:text-blue-400 bg-slate-950 rounded-lg border border-slate-800"
+                                title="Sửa thông tin"
+                              >
+                                <Edit size={13} />
+                              </button>
+                              {u.username !== 'admin' && (
+                                <button
+                                  onClick={() => {
+                                    setUsers(prev => prev.filter(item => item.id !== u.id));
+                                    showToast('Đã xóa tài khoản!', 'info');
+                                  }}
+                                  className="p-1.5 text-slate-400 hover:text-red-400 bg-slate-950 rounded-lg border border-slate-800"
+                                  title="Xóa tài khoản"
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 
-          {/* VIEW 5: QUẢN LÝ GIAO VIỆC */}
+          {/* VIEW 5: QUẢN LÝ GIAO VIỆC (DANH SÁCH & THỐNG KÊ) */}
           {view === 'tasks' && !activeTask && (
-            <div className="max-w-7xl mx-auto space-y-4">
-              {/* Thống kê tiến độ giao việc */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-                {[
-                  { key: 'ALL', label: 'Tổng công việc', count: taskStats.ALL, color: 'text-blue-400' },
-                  { key: 'NEW', label: 'Mới giao / Đã nhận', count: taskStats.NEW, color: 'text-sky-400' },
-                  { key: 'IN_PROGRESS', label: 'Đang thực hiện', count: taskStats.IN_PROGRESS, color: 'text-indigo-400' },
-                  { key: 'PENDING_APPROVAL', label: 'Chờ duyệt', count: taskStats.PENDING_APPROVAL, color: 'text-amber-400' },
-                  { key: 'OVERDUE', label: 'Quá hạn', count: taskStats.OVERDUE, color: 'text-red-400' },
-                  { key: 'COMPLETED', label: 'Đã hoàn thành', count: taskStats.COMPLETED, color: 'text-emerald-400' },
-                ].map(item => (
-                  <div
-                    key={item.key}
-                    onClick={() => setTaskStatusFilter(item.key)}
-                    className={`bg-slate-900 border rounded-xl p-3 cursor-pointer transition-all ${
-                      taskStatusFilter === item.key ? 'border-blue-500 bg-slate-800/80' : 'border-slate-800 hover:border-slate-700'
-                    }`}
-                  >
-                    <div className="text-[11px] text-slate-400">{item.label}</div>
-                    <div className={`text-lg font-bold mt-0.5 ${item.color}`}>{item.count}</div>
-                  </div>
-                ))}
-              </div>
-
-              {/* Thanh công cụ & Bộ lọc */}
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 flex flex-col md:flex-row gap-2.5 justify-between items-stretch md:items-center">
-                <div className="flex flex-wrap items-center gap-2">
+            <div className="max-w-7xl mx-auto space-y-3">
+              {/* Filter & Search Bar */}
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 flex flex-col lg:flex-row gap-2.5 justify-between items-stretch lg:items-center">
+                <div className="flex flex-wrap items-center gap-2 flex-1">
                   {currentUser?.role === 'ADMIN' && (
                     <div className="flex bg-slate-950 p-1 rounded-xl border border-slate-800">
                       <button
                         onClick={() => setTaskTab('ALL')}
-                        className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors ${
-                          taskTab === 'ALL' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-slate-200'
-                        }`}
+                        className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors ${taskTab === 'ALL' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-slate-200'}`}
                       >
-                        Tất cả công việc
+                        Tất cả việc đã giao
                       </button>
                       <button
                         onClick={() => setTaskTab('MY_TASKS')}
-                        className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors ${
-                          taskTab === 'MY_TASKS' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-slate-200'
-                        }`}
+                        className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors ${taskTab === 'MY_TASKS' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-slate-200'}`}
                       >
-                        Công việc được giao
+                        Công việc được giao cho tôi
                       </button>
                     </div>
                   )}
-                  {currentUser?.role !== 'ADMIN' && (
-                    <span className="px-3 py-1.5 rounded-xl bg-blue-600/15 text-blue-400 border border-blue-500/30 text-xs font-semibold">
-                      📋 Công việc được giao cho tôi
-                    </span>
-                  )}
 
-                  <div className="relative min-w-[200px]">
+                  <div className="relative flex-1 min-w-[200px] max-w-xs">
                     <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
                     <input
                       type="text"
                       value={taskSearchQuery}
                       onChange={(e) => setTaskSearchQuery(e.target.value)}
-                      placeholder="Tìm tiêu đề, nhân viên..."
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-8 pr-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-blue-500"
+                      placeholder="Tìm tiêu đề, nội dung, nhân viên..."
+                      className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-8 pr-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-blue-500"
                     />
                   </div>
 
-                  <select
-                    value={taskStatusFilter}
-                    onChange={(e) => setTaskStatusFilter(e.target.value)}
-                    className="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-blue-500"
-                  >
-                    <option value="ALL">Tất cả trạng thái</option>
-                    <option value="NEW">🆕 Mới giao / Đã nhận</option>
-                    <option value="IN_PROGRESS">⚙️ Đang thực hiện</option>
-                    <option value="PENDING_APPROVAL">⏳ Chờ duyệt</option>
-                    <option value="REVISION_REQUESTED">↩️ Yêu cầu làm lại</option>
-                    <option value="OVERDUE">🚨 Quá hạn</option>
-                    <option value="COMPLETED">🏆 Hoàn thành (Đã duyệt)</option>
-                  </select>
+                  <div className="flex items-center gap-1.5">
+                    <Filter size={14} className="text-slate-500" />
+                    <select
+                      value={taskStatusFilter}
+                      onChange={(e) => setTaskStatusFilter(e.target.value)}
+                      className="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-blue-500"
+                    >
+                      <option value="ALL">Tất cả trạng thái ({taskStats.ALL})</option>
+                      <option value="NEW">🆕 Mới giao / Đã nhận ({taskStats.NEW})</option>
+                      <option value="IN_PROGRESS">⚙️ Đang thực hiện ({taskStats.IN_PROGRESS})</option>
+                      <option value="PENDING_APPROVAL">⏳ Chờ duyệt ({taskStats.PENDING_APPROVAL})</option>
+                      <option value="REVISION_REQUESTED">↩️ Yêu cầu làm lại ({taskStats.REVISION_REQUESTED})</option>
+                      <option value="OVERDUE">🚨 Quá hạn ({taskStats.OVERDUE})</option>
+                      <option value="COMPLETED">🏆 Hoàn thành ({taskStats.COMPLETED})</option>
+                    </select>
+                  </div>
                 </div>
-
-                {currentUser?.role === 'ADMIN' && (
-                  <button
-                    onClick={() => setTaskModal({
-                      open: true,
-                      data: {
-                        title: '',
-                        description: '',
-                        startDate: getToday(),
-                        dueDate: getToday(),
-                        assigneeIds: []
-                      }
-                    })}
-                    className="flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium px-3.5 py-2 rounded-xl shadow-lg shadow-emerald-600/20"
-                  >
-                    <Plus size={15} />
-                    <span>Giao việc mới</span>
-                  </button>
-                )}
               </div>
 
-              {/* Danh sách công việc */}
+              {/* Tasks Table */}
               <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs text-left">
                     <thead className="text-[11px] text-slate-400 uppercase bg-slate-950 border-b border-slate-800">
                       <tr>
-                        <th className="px-3.5 py-3 w-12">STT</th>
-                        <th className="px-3.5 py-3">Tiêu đề & Nội dung</th>
-                        <th className="px-3.5 py-3">Nhân viên thực hiện</th>
-                        <th className="px-3.5 py-3 w-40">Thời hạn</th>
-                        <th className="px-3.5 py-3 w-36">Tiến độ chung</th>
-                        <th className="px-3.5 py-3 w-40">Trạng thái</th>
-                        <th className="px-3.5 py-3 text-center w-20">Chi tiết</th>
+                        <th className="px-4 py-3 w-12">STT</th>
+                        <th className="px-4 py-3">Tiêu đề công việc</th>
+                        <th className="px-4 py-3">Nhân viên thực hiện</th>
+                        <th className="px-4 py-3 w-36">Thời hạn</th>
+                        <th className="px-4 py-3 w-36">Tiến độ chung</th>
+                        <th className="px-4 py-3 w-40">Trạng thái</th>
+                        <th className="px-4 py-3 text-center w-20">Chi tiết</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-800/70">
@@ -2292,52 +2381,42 @@ export default function App() {
                             onClick={() => setActiveTaskId(task.id)}
                             className="hover:bg-slate-800/50 transition-colors cursor-pointer"
                           >
-                            <td className="px-3.5 py-3 text-slate-500">{idx + 1}</td>
-                            <td className="px-3.5 py-3 max-w-xs">
-                              <div className="font-semibold text-slate-100 truncate">{task.title}</div>
-                              <div className="text-[11px] text-slate-400 truncate mt-0.5">{task.description}</div>
+                            <td className="px-4 py-3 text-slate-500">{idx + 1}</td>
+                            <td className="px-4 py-3">
+                              <div className="font-semibold text-slate-100">{task.title}</div>
+                              <div className="text-[11px] text-slate-500 truncate max-w-md mt-0.5">{task.description}</div>
                             </td>
-                            <td className="px-3.5 py-3">
-                              <div className="flex flex-wrap gap-1">
-                                {activeSubs.map(st => {
-                                  const stMeta = TASK_STATUS_META[getEffectiveSubtaskStatus(st, task.dueDate)];
-                                  return (
-                                    <span key={st.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-slate-200">
-                                      <span>{stMeta.icon}</span>
-                                      <span>{st.assigneeName}</span>
-                                    </span>
-                                  );
-                                })}
+                            <td className="px-4 py-3 text-slate-300">
+                              {activeSubs.map(s => s.assigneeName).join(', ') || '---'}
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="text-[11px] text-slate-400">Từ: {formatDate(task.startDate)}</div>
+                              <div className={`font-medium ${isOverdue ? 'text-red-400' : 'text-slate-200'}`}>
+                                Hạn: {formatDate(task.dueDate)}
                               </div>
                             </td>
-                            <td className="px-3.5 py-3">
-                              <div className="text-slate-300">{formatDate(task.startDate)} → <span className={isOverdue ? 'text-red-400 font-bold' : 'text-slate-200'}>{formatDate(task.dueDate)}</span></div>
-                              {isOverdue && (
-                                <div className="text-[10px] text-red-400 mt-0.5">Trễ {diffDays(getToday(), task.dueDate)} ngày</div>
-                              )}
-                            </td>
-                            <td className="px-3.5 py-3">
-                              <div className="flex justify-between text-[10px] mb-1">
-                                <span className="text-slate-400">Hoàn thành</span>
-                                <span className="text-emerald-400 font-semibold">{avgProgress}%</span>
-                              </div>
-                              <div className="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden">
-                                <div
-                                  className={`h-full rounded-full ${overallKey === 'COMPLETED' ? 'bg-emerald-500' : 'bg-blue-500'}`}
-                                  style={{ width: `${avgProgress}%` }}
-                                />
+                            <td className="px-4 py-3">
+                              <div className="flex items-center gap-2">
+                                <div className="flex-1 bg-slate-800 rounded-full h-1.5 overflow-hidden">
+                                  <div
+                                    className={`h-full rounded-full ${overallKey === 'COMPLETED' ? 'bg-emerald-500' : 'bg-blue-500'}`}
+                                    style={{ width: `${avgProgress}%` }}
+                                  />
+                                </div>
+                                <span className="text-[11px] font-mono text-slate-300">{avgProgress}%</span>
                               </div>
                             </td>
-                            <td className="px-3.5 py-3">
+                            <td className="px-4 py-3">
                               <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium border ${meta.color}`}>
                                 <span>{meta.icon}</span>
                                 <span>{meta.label}</span>
                               </span>
                             </td>
-                            <td className="px-3.5 py-3 text-center" onClick={(e) => e.stopPropagation()}>
+                            <td className="px-4 py-3 text-center" onClick={(e) => e.stopPropagation()}>
                               <button
                                 onClick={() => setActiveTaskId(task.id)}
-                                className="p-1.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-400 hover:text-blue-400"
+                                className="p-1.5 text-slate-400 hover:text-blue-400 bg-slate-950 rounded-lg border border-slate-800"
+                                title="Mở chi tiết & xử lý"
                               >
                                 <Eye size={14} />
                               </button>
@@ -2348,7 +2427,7 @@ export default function App() {
                       {filteredTasks.length === 0 && (
                         <tr>
                           <td colSpan={7} className="text-center py-12 text-slate-500 text-xs">
-                            Chưa có công việc nào. {currentUser?.role === 'ADMIN' ? 'Nhấn nút "Giao việc" để tạo nhiệm vụ mới.' : ''}
+                            Chưa có công việc nào phù hợp. {currentUser?.role === 'ADMIN' ? 'Nhấn "+ Giao việc" ở góc trên bên phải để giao việc mới.' : ''}
                           </td>
                         </tr>
                       )}
@@ -3189,19 +3268,42 @@ export default function App() {
                 <input
                   required
                   type="text"
+                  placeholder="VD: nhanvien2"
                   value={userModal.data.username}
                   onChange={e => setUserModal({ ...userModal, data: { ...userModal.data, username: e.target.value } })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 font-mono focus:border-blue-500 focus:outline-none"
                 />
+              </div>
+              <div>
+                <label className="block text-slate-400 mb-1">Mật khẩu *</label>
+                <div className="relative">
+                  <input
+                    required
+                    type={modalShowPassword ? 'text' : 'password'}
+                    placeholder="Nhập mật khẩu đăng nhập"
+                    value={userModal.data.password || ''}
+                    onChange={e => setUserModal({ ...userModal, data: { ...userModal.data, password: e.target.value } })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-3 pr-9 py-2 text-slate-100 font-mono focus:border-blue-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setModalShowPassword(!modalShowPassword)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200"
+                    title={modalShowPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                  >
+                    {modalShowPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                  </button>
+                </div>
               </div>
               <div>
                 <label className="block text-slate-400 mb-1">Họ và tên *</label>
                 <input
                   required
                   type="text"
+                  placeholder="VD: Trần Thị B (Phòng Vật tư)"
                   value={userModal.data.fullName}
                   onChange={e => setUserModal({ ...userModal, data: { ...userModal.data, fullName: e.target.value } })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
                 />
               </div>
               <div>
@@ -3209,7 +3311,7 @@ export default function App() {
                 <select
                   value={userModal.data.role}
                   onChange={e => setUserModal({ ...userModal, data: { ...userModal.data, role: e.target.value } })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
                 >
                   <option value="STAFF">Nhân viên (Chỉ sửa HĐ được giao / tự tạo)</option>
                   <option value="ADMIN">Quản trị viên (Toàn quyền)</option>
@@ -3219,7 +3321,7 @@ export default function App() {
                 <button type="button" onClick={() => setUserModal({ open: false, data: null })} className="px-4 py-2 rounded-xl bg-slate-800 text-slate-300">
                   Hủy
                 </button>
-                <button type="submit" className="px-4 py-2 rounded-xl bg-blue-600 text-white font-medium">
+                <button type="submit" className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-medium">
                   Lưu tài khoản
                 </button>
               </div>
@@ -3228,54 +3330,105 @@ export default function App() {
         </div>
       )}
 
-      {/* CONFIRM DIALOG */}
-      {confirmDialog && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-sm p-5 shadow-2xl">
-            <h3 className="text-sm font-bold text-slate-100">{confirmDialog.title}</h3>
-            <p className="text-xs text-slate-400 mt-2 leading-relaxed">{confirmDialog.message}</p>
-            <div className="flex justify-end gap-2 mt-5">
-              <button
-                onClick={() => setConfirmDialog(null)}
-                className="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs text-slate-300"
-              >
-                Hủy bỏ
-              </button>
-              <button
-                onClick={confirmDialog.onConfirm}
-                className="px-3.5 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-xs text-white font-medium"
-              >
-                Xác nhận xóa
-              </button>
+      {/* MODAL ĐỔI MẬT KHẨU (DÙNG CHUNG CHO CÁ NHÂN & ADMIN CẤP LẠI MK) */}
+      {passwordModal.open && passwordModal.targetUser && (() => {
+        const isSelfChange = passwordModal.targetUser.id === currentUser?.id;
+        const isAdminResettingOther = currentUser?.role === 'ADMIN' && !isSelfChange;
+
+        return (
+          <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl">
+              <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
+                <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
+                  <KeyRound size={15} className="text-amber-400" />
+                  <span>{isAdminResettingOther ? 'Đổi mật khẩu nhân viên' : 'Đổi mật khẩu cá nhân'}</span>
+                </h3>
+                <button
+                  onClick={() => setPasswordModal({ open: false, targetUser: null, oldPassword: '', newPassword: '', confirmPassword: '' })}
+                  className="text-slate-400 hover:text-slate-200"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              <form onSubmit={handleChangePassword} className="p-5 space-y-3 text-xs">
+                <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-300">
+                  Tài khoản: <strong className="text-blue-400 font-mono">{passwordModal.targetUser.username}</strong> ({passwordModal.targetUser.fullName})
+                </div>
+
+                {!isAdminResettingOther && (
+                  <div>
+                    <label className="block text-slate-400 mb-1">Mật khẩu hiện tại *</label>
+                    <input
+                      required
+                      type="password"
+                      placeholder="Nhập mật khẩu hiện tại"
+                      value={passwordModal.oldPassword}
+                      onChange={e => setPasswordModal({ ...passwordModal, oldPassword: e.target.value })}
+                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 font-mono focus:border-amber-500 focus:outline-none"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-slate-400 mb-1">Mật khẩu mới *</label>
+                  <input
+                    required
+                    type="password"
+                    placeholder="Nhập mật khẩu mới (tối thiểu 3 ký tự)"
+                    value={passwordModal.newPassword}
+                    onChange={e => setPasswordModal({ ...passwordModal, newPassword: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 font-mono focus:border-amber-500 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-slate-400 mb-1">Xác nhận mật khẩu mới *</label>
+                  <input
+                    required
+                    type="password"
+                    placeholder="Nhập lại mật khẩu mới"
+                    value={passwordModal.confirmPassword}
+                    onChange={e => setPasswordModal({ ...passwordModal, confirmPassword: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 font-mono focus:border-amber-500 focus:outline-none"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setPasswordModal({ open: false, targetUser: null, oldPassword: '', newPassword: '', confirmPassword: '' })}
+                    className="px-4 py-2 rounded-xl bg-slate-800 text-slate-300"
+                  >
+                    Hủy
+                  </button>
+                  <button type="submit" className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-medium">
+                    Xác nhận đổi mật khẩu
+                  </button>
+                </div>
+              </form>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
-      {/* MODAL 5: THÊM / CHỈNH SỬA ĐƠN HÀNG (15 MỤC + KIỂM SOÁT TRÙNG LẶP & TRÌNH TỰ NGÀY THÁNG) */}
-      {orderModal.open && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+      {/* MODAL ĐƠN HÀNG: THÊM / SỬA ĐƠN HÀNG (15 TRƯỜNG + KIỂM SOÁT TRÙNG LẶP & TRÌNH TỰ NGÀY) */}
+      {orderModal.open && orderModal.data && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-3xl overflow-hidden shadow-2xl">
             <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-semibold text-slate-100">
-                  {orderModal.data?.id ? 'Chỉnh sửa Thông tin & Tiến độ Đơn hàng' : 'Thêm Đơn hàng Mới'}
-                </h3>
-                <p className="text-[11px] text-slate-400 mt-0.5">
-                  Thứ tự ngày: Thư mời ≥ Quyết định ≥ Dự toán ≥ Hết hạn TMTK &gt; Ngày TMTK (ít nhất 2 ngày) ≥ Ngày đơn hàng ≥ Ngày CV
-                </p>
-              </div>
+              <h3 className="text-sm font-semibold text-slate-100">
+                {orderModal.data?.id ? 'Chỉnh sửa & Cập nhật Tiến độ Đơn hàng' : 'Thêm Đơn hàng Mới'}
+              </h3>
               <button onClick={() => setOrderModal({ open: false, data: null, errors: {} })} className="text-slate-400 hover:text-slate-200">
                 <X size={18} />
               </button>
             </div>
-
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 handleSaveOrder(orderModal.data);
               }}
-              className="p-5 space-y-4 text-xs max-h-[82vh] overflow-y-auto"
+              className="p-5 space-y-4 text-xs max-h-[85vh] overflow-y-auto"
             >
               {/* Nhóm 1: Công văn & Đơn hàng */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -3283,10 +3436,10 @@ export default function App() {
                   <label className="block text-slate-400 mb-1">1. Số CV</label>
                   <input
                     type="text"
-                    placeholder="Nhập số công văn"
+                    placeholder="Nhập số CV"
                     value={orderModal.data.cvNumber}
                     onChange={e => updateOrderField('cvNumber', e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 font-mono focus:border-blue-500 focus:outline-none"
                   />
                 </div>
                 <div>
@@ -3315,7 +3468,7 @@ export default function App() {
                   <input
                     required
                     type="text"
-                    placeholder="Nhập số đơn hàng"
+                    placeholder="VD: ĐH-2026-001"
                     value={orderModal.data.orderNumber}
                     onChange={e => updateOrderField('orderNumber', e.target.value)}
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 font-mono focus:border-blue-500 focus:outline-none"
@@ -3494,6 +3647,30 @@ export default function App() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* CONFIRM DIALOG */}
+      {confirmDialog && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-sm p-5 space-y-4 shadow-2xl">
+            <h3 className="text-sm font-bold text-slate-100">{confirmDialog.title}</h3>
+            <p className="text-xs text-slate-400 leading-relaxed">{confirmDialog.message}</p>
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setConfirmDialog(null)}
+                className="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs text-slate-300"
+              >
+                Hủy
+              </button>
+              <button
+                onClick={confirmDialog.onConfirm}
+                className="px-3.5 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-xs text-white font-medium"
+              >
+                Xác nhận xóa
+              </button>
+            </div>
           </div>
         </div>
       )}
