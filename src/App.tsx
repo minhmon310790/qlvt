@@ -138,27 +138,27 @@ const diffDays = (date1Str, date2Str) => {
 // --- ORDER STAGE & VALIDATION ENGINE ---
 const calculateOrderStage = (order) => {
   if (order.contractNumber || order.contractDate) {
-    return { key: 'CONTRACTED', step: 7, label: 'Đã ký Hợp đồng', color: 'bg-purple-500/15 text-purple-400 border-purple-500/30', icon: '🟣' };
+    return { key: 'CONTRACTED', step: 7, label: 'Đã ký Hợp đồng', color: 'bg-purple-50 text-purple-700 border-purple-200', icon: '🟣' };
   }
   if (order.supplierDecisionNumber || order.supplierDecisionDate) {
-    return { key: 'SUPPLIER_SELECTED', step: 6, label: 'Đã có QĐ LC NCC', color: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30', icon: '🟢' };
+    return { key: 'SUPPLIER_SELECTED', step: 6, label: 'Đã có QĐ LC NCC', color: 'bg-emerald-50 text-emerald-700 border-emerald-200', icon: '🟢' };
   }
   if (order.openingDate) {
-    return { key: 'OPENED', step: 5, label: 'Đã mở thầu/chào giá', color: 'bg-teal-500/15 text-teal-400 border-teal-500/30', icon: '🟢' };
+    return { key: 'OPENED', step: 5, label: 'Đã mở thầu/chào giá', color: 'bg-teal-50 text-teal-700 border-teal-200', icon: '🟢' };
   }
   if (order.invitationNumber || order.invitationDate) {
-    return { key: 'INVITED', step: 4, label: 'Đã phát hành Thư mời', color: 'bg-blue-500/15 text-blue-400 border-blue-500/30', icon: '🔵' };
+    return { key: 'INVITED', step: 4, label: 'Đã phát hành Thư mời', color: 'bg-blue-50 text-blue-700 border-blue-200', icon: '🔵' };
   }
   if (order.decisionNumber || order.decisionDate) {
-    return { key: 'DECISION_MADE', step: 3, label: 'Đã có Quyết định', color: 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30', icon: '🔵' };
+    return { key: 'DECISION_MADE', step: 3, label: 'Đã có Quyết định', color: 'bg-indigo-50 text-indigo-700 border-indigo-200', icon: '🔵' };
   }
   if (order.estimateDate) {
-    return { key: 'ESTIMATED', step: 2, label: 'Đã lập Dự toán', color: 'bg-amber-500/15 text-amber-400 border-amber-500/30', icon: '🟡' };
+    return { key: 'ESTIMATED', step: 2, label: 'Đã lập Dự toán', color: 'bg-amber-50 text-amber-700 border-amber-200', icon: '🟡' };
   }
   if (order.tmtkDate || order.tmtkExpiryDate) {
-    return { key: 'TMTK', step: 1, label: 'Đang làm TMTK', color: 'bg-orange-500/15 text-orange-400 border-orange-500/30', icon: '🟠' };
+    return { key: 'TMTK', step: 1, label: 'Đang làm TMTK', color: 'bg-orange-50 text-orange-700 border-orange-200', icon: '🟠' };
   }
-  return { key: 'NEW', step: 0, label: 'Mới tiếp nhận (CV/ĐH)', color: 'bg-slate-500/15 text-slate-300 border-slate-500/30', icon: '⚪' };
+  return { key: 'NEW', step: 0, label: 'Mới tiếp nhận (CV/ĐH)', color: 'bg-slate-100 text-slate-700 border-slate-200', icon: '⚪' };
 };
 
 const validateOrderData = (data, allOrders) => {
@@ -226,8 +226,8 @@ const calculateStatus = (contract) => {
     return {
       key: 'SETTLED',
       label: 'Đã quyết toán',
-      color: 'bg-purple-500/15 text-purple-400 border-purple-500/30',
-      dot: 'bg-purple-400',
+      color: 'bg-purple-50 text-purple-700 border-purple-200',
+      dot: 'bg-purple-500',
       icon: '🟣'
     };
   }
@@ -247,8 +247,8 @@ const calculateStatus = (contract) => {
     return {
       key: 'NEED_SETTLEMENT',
       label: `Cần quyết toán (${delayDays} ngày)`,
-      color: 'bg-red-500/15 text-red-400 border-red-500/30',
-      dot: 'bg-red-400',
+      color: 'bg-red-50 text-red-700 border-red-200',
+      dot: 'bg-red-500',
       icon: '🔴'
     };
   }
@@ -259,8 +259,8 @@ const calculateStatus = (contract) => {
     return {
       key: 'NEED_LIQUIDATION',
       label: `Cần thanh lý (${overdueDays} ngày)`,
-      color: 'bg-yellow-500/15 text-yellow-400 border-yellow-500/30',
-      dot: 'bg-yellow-400',
+      color: 'bg-yellow-50 text-yellow-800 border-yellow-300',
+      dot: 'bg-yellow-500',
       icon: '🟡'
     };
   }
@@ -272,8 +272,8 @@ const calculateStatus = (contract) => {
       return {
         key: 'EXPIRING_SOON',
         label: `Sắp hết hạn (còn ${daysLeft} ngày)`,
-        color: 'bg-orange-500/15 text-orange-400 border-orange-500/30',
-        dot: 'bg-orange-400',
+        color: 'bg-orange-50 text-orange-700 border-orange-200',
+        dot: 'bg-orange-500',
         icon: '🟠'
       };
     }
@@ -283,23 +283,23 @@ const calculateStatus = (contract) => {
   return {
     key: 'IN_PROGRESS',
     label: 'Đang thực hiện',
-    color: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
-    dot: 'bg-emerald-400',
+    color: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    dot: 'bg-emerald-500',
     icon: '🟢'
   };
 };
 
 // --- TASK STATUS ENGINE ---
 const TASK_STATUS_META = {
-  NEW: { label: 'Mới giao', color: 'bg-sky-500/15 text-sky-400 border-sky-500/30', icon: '🆕' },
-  ACCEPTED: { label: 'Đã nhận', color: 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30', icon: '📥' },
-  IN_PROGRESS: { label: 'Đang thực hiện', color: 'bg-blue-500/15 text-blue-400 border-blue-500/30', icon: '⚙️' },
-  PENDING_APPROVAL: { label: 'Chờ duyệt', color: 'bg-amber-500/15 text-amber-400 border-amber-500/30', icon: '⏳' },
-  REVISION_REQUESTED: { label: 'Yêu cầu làm lại', color: 'bg-orange-500/15 text-orange-400 border-orange-500/30', icon: '↩️' },
-  APPROVED: { label: 'Đã duyệt', color: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30', icon: '✅' },
-  OVERDUE: { label: 'Quá hạn', color: 'bg-red-500/15 text-red-400 border-red-500/30', icon: '🚨' },
-  TRANSFERRED: { label: 'Đã chuyển giao', color: 'bg-slate-500/15 text-slate-400 border-slate-500/30', icon: '🔁' },
-  COMPLETED: { label: 'Hoàn thành', color: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30', icon: '🏆' }
+  NEW: { label: 'Mới giao', color: 'bg-sky-50 text-sky-700 border-sky-200', icon: '🆕' },
+  ACCEPTED: { label: 'Đã nhận', color: 'bg-indigo-50 text-indigo-700 border-indigo-200', icon: '📥' },
+  IN_PROGRESS: { label: 'Đang thực hiện', color: 'bg-blue-50 text-blue-700 border-blue-200', icon: '⚙️' },
+  PENDING_APPROVAL: { label: 'Chờ duyệt', color: 'bg-amber-50 text-amber-800 border-amber-200', icon: '⏳' },
+  REVISION_REQUESTED: { label: 'Yêu cầu làm lại', color: 'bg-orange-50 text-orange-700 border-orange-200', icon: '↩️' },
+  APPROVED: { label: 'Đã duyệt', color: 'bg-emerald-50 text-emerald-700 border-emerald-200', icon: '✅' },
+  OVERDUE: { label: 'Quá hạn', color: 'bg-red-50 text-red-700 border-red-200', icon: '🚨' },
+  TRANSFERRED: { label: 'Đã chuyển giao', color: 'bg-slate-100 text-slate-600 border-slate-200', icon: '🔁' },
+  COMPLETED: { label: 'Hoàn thành', color: 'bg-emerald-50 text-emerald-700 border-emerald-200', icon: '🏆' }
 };
 
 const getEffectiveSubtaskStatus = (subtask, dueDate) => {
@@ -1205,31 +1205,36 @@ export default function App() {
   // --- LOGIN SCREEN ---
   if (!currentUser) {
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4 relative overflow-hidden">
-        {/* Ambient Glow Background */}
-        <div className="absolute -top-32 -left-32 w-96 h-96 bg-blue-600/20 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute -bottom-32 -right-32 w-96 h-96 bg-emerald-600/15 rounded-full blur-3xl pointer-events-none" />
+      <div
+        className="min-h-screen w-full text-slate-800 flex flex-col items-center justify-end sm:justify-center p-4 relative overflow-hidden bg-slate-900 bg-cover bg-center bg-no-repeat"
+        style={{
+          backgroundImage: `url('/caoson-bg.jpg'), url('https://caosoncoal.com.vn/wp-content/uploads/2021/05/banner-than-cao-son.jpg')`
+        }}
+      >
+        {/* Lớp phủ làm dịu nhẹ để khung đăng nhập nổi bật mà vẫn nhìn rõ toàn cảnh ảnh nền */}
+        <div className="absolute inset-0 bg-gradient-to-b from-slate-900/15 via-slate-900/35 to-slate-950/65 pointer-events-none" />
 
-        <div className="w-full max-w-md bg-slate-900/90 backdrop-blur-xl border border-slate-800 rounded-3xl shadow-2xl p-6 sm:p-8 space-y-6 relative z-10">
+        {/* Khoảng trống phía trên trên màn hình lớn để lộ rõ tiêu đề "TẬP ĐOÀN CÔNG NGHIỆP THAN - KHOÁNG SẢN VIỆT NAM / CÔNG TY CỔ PHẦN THAN CAO SƠN - TKV" trên ảnh nền */}
+        <div className="w-full max-w-md sm:mt-24 bg-white/90 backdrop-blur-md border border-white/80 rounded-3xl shadow-2xl p-6 sm:p-8 space-y-5 relative z-10">
           <div className="text-center space-y-2">
-            <div className="w-16 h-16 mx-auto flex items-center justify-center drop-shadow-[0_4px_12px_rgba(37,99,235,0.4)]">
+            <div className="w-16 h-16 mx-auto flex items-center justify-center drop-shadow-md">
               <CaoSonLogo className="w-16 h-16" />
             </div>
-            <h1 className="text-2xl font-extrabold tracking-tight bg-gradient-to-r from-blue-400 via-sky-300 to-emerald-400 bg-clip-text text-transparent">
-              SMART VẬT TƯ
+            <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">
+              {'SMART VẬT TƯ'}
             </h1>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-slate-600 font-semibold">
               {vietnameseDateText} • {nowClock}
             </p>
-            <div className="mt-2 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-[11px] text-emerald-300">
-              <Sparkles size={13} className="text-amber-400 shrink-0" />
+            <div className="mt-2 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50/90 border border-amber-300 text-[11px] text-amber-900 font-medium">
+              <Sparkles size={13} className="text-amber-600 shrink-0" />
               <span>Chúc bạn một ngày làm việc vui vẻ, hiệu quả!</span>
             </div>
           </div>
 
           <form onSubmit={handleLoginSubmit} className="space-y-4 text-xs">
             <div>
-              <label className="block text-slate-300 font-medium mb-1.5">Tên đăng nhập</label>
+              <label className="block text-slate-700 font-bold mb-1.5">Tên đăng nhập</label>
               <div className="relative">
                 <UserCheck size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500" />
                 <input
@@ -1239,13 +1244,13 @@ export default function App() {
                   placeholder="Nhập tên tài khoản (VD: admin)"
                   value={loginForm.username}
                   onChange={(e) => { setLoginForm({ ...loginForm, username: e.target.value }); setLoginError(''); }}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-10 pr-3.5 py-2.5 text-slate-100 font-mono focus:border-blue-500 focus:outline-none"
+                  className="w-full bg-white/95 border border-slate-300 rounded-xl pl-10 pr-3.5 py-2.5 text-slate-900 font-mono focus:border-blue-600 focus:outline-none"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-slate-300 font-medium mb-1.5">Mật khẩu</label>
+              <label className="block text-slate-700 font-bold mb-1.5">Mật khẩu</label>
               <div className="relative">
                 <Lock size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500" />
                 <input
@@ -1254,12 +1259,12 @@ export default function App() {
                   placeholder="Nhập mật khẩu"
                   value={loginForm.password}
                   onChange={(e) => { setLoginForm({ ...loginForm, password: e.target.value }); setLoginError(''); }}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-10 pr-10 py-2.5 text-slate-100 font-mono focus:border-blue-500 focus:outline-none"
+                  className="w-full bg-white/95 border border-slate-300 rounded-xl pl-10 pr-10 py-2.5 text-slate-900 font-mono focus:border-blue-600 focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={() => setLoginShowPass(!loginShowPass)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-800"
                 >
                   {loginShowPass ? <EyeOff size={15} /> : <Eye size={15} />}
                 </button>
@@ -1267,21 +1272,21 @@ export default function App() {
             </div>
 
             {loginError && (
-              <div className="p-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-[11px] text-center">
+              <div className="p-2.5 rounded-xl bg-red-50 border border-red-300 text-red-700 text-[11px] text-center font-medium">
                 {loginError}
               </div>
             )}
 
             <button
               type="submit"
-              className="w-full py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-semibold text-xs shadow-lg shadow-blue-600/25 transition-all active:scale-[0.99]"
+              className="w-full py-2.5 rounded-xl bg-blue-700 hover:bg-blue-600 text-white font-bold text-xs shadow-lg transition-all active:scale-[0.99]"
             >
               Đăng nhập hệ thống
             </button>
           </form>
 
-          <div className="pt-3 border-t border-slate-800/80 text-center text-[11px] text-slate-500">
-            Hệ thống Quản lý Đơn hàng, Hợp đồng &amp; Giao việc Vật tư
+          <div className="pt-3 border-t border-slate-200/80 text-center text-[11px] text-slate-600 font-medium">
+            Công ty Cổ phần Than Cao Sơn - TKV • SMART VẬT TƯ
           </div>
         </div>
       </div>
@@ -1289,71 +1294,71 @@ export default function App() {
   }
 
   return (
-    <div className="flex h-screen bg-slate-950 text-slate-100 font-sans overflow-hidden select-none sm:select-auto">
-      {/* SIDEBAR THU GỌN */}
-      <aside className="w-16 md:w-56 bg-slate-900/95 border-r border-slate-800 flex flex-col justify-between shrink-0 transition-all print:hidden">
+    <div className="flex h-screen bg-slate-200/80 text-slate-800 font-sans overflow-hidden select-none sm:select-auto">
+      {/* SIDEBAR PHONG CÁCH CLASSIC (XANH THAN DỊU MẮT) */}
+      <aside className="w-16 md:w-56 bg-slate-800 text-slate-200 border-r border-slate-700 flex flex-col justify-between shrink-0 transition-all shadow-md print:hidden">
         <div>
-          <div className="h-14 flex items-center justify-center md:justify-start md:px-4 border-b border-slate-800 gap-2.5 bg-gradient-to-r from-blue-950/40 to-transparent">
+          <div className="h-14 flex items-center justify-center md:justify-start md:px-4 border-b border-slate-700/80 gap-2.5 bg-slate-900/40">
             <div className="w-9 h-9 flex items-center justify-center shrink-0 drop-shadow">
               <CaoSonLogo className="w-9 h-9" />
             </div>
             <div className="hidden md:block overflow-hidden">
-              <span className="font-extrabold text-sm tracking-tight block truncate bg-gradient-to-r from-blue-300 to-emerald-300 bg-clip-text text-transparent">
+              <span className="font-extrabold text-sm tracking-tight block truncate text-amber-300">
                 SMART VẬT TƯ
               </span>
-              <span className="text-[10px] text-slate-500 block truncate">Quản lý &amp; Điều hành</span>
+              <span className="text-[10px] text-slate-400 block truncate">Quản lý &amp; Điều hành</span>
             </div>
           </div>
 
           <nav className="p-2 space-y-1">
             <button
               onClick={() => setView('dashboard')}
-              className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition-colors ${
-                view === 'dashboard' ? 'bg-blue-600/15 text-blue-400 border border-blue-500/25' : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
+              className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
+                view === 'dashboard' ? 'bg-slate-700 text-white border border-slate-600 shadow-xs' : 'text-slate-300 hover:bg-slate-700/60 hover:text-white'
               }`}
             >
-              <Home size={16} className="shrink-0" />
+              <Home size={16} className="shrink-0 text-amber-400" />
               <span className="hidden md:inline truncate">Tổng quan</span>
             </button>
 
             <button
               onClick={() => setView('orders')}
-              className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition-colors ${
-                view === 'orders' || view === 'order_detail' ? 'bg-blue-600/15 text-blue-400 border border-blue-500/25' : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
+              className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
+                view === 'orders' || view === 'order_detail' ? 'bg-slate-700 text-white border border-slate-600 shadow-xs' : 'text-slate-300 hover:bg-slate-700/60 hover:text-white'
               }`}
             >
-              <ShoppingBag size={16} className="shrink-0" />
+              <ShoppingBag size={16} className="shrink-0 text-sky-400" />
               <span className="hidden md:inline truncate">Đơn hàng ({visibleOrders.length})</span>
             </button>
 
             <button
               onClick={() => setView('list')}
-              className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition-colors ${
-                view === 'list' || view === 'detail' ? 'bg-blue-600/15 text-blue-400 border border-blue-500/25' : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
+              className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
+                view === 'list' || view === 'detail' ? 'bg-slate-700 text-white border border-slate-600 shadow-xs' : 'text-slate-300 hover:bg-slate-700/60 hover:text-white'
               }`}
             >
-              <FileText size={16} className="shrink-0" />
+              <FileText size={16} className="shrink-0 text-emerald-400" />
               <span className="hidden md:inline truncate">Hợp đồng ({contracts.length})</span>
             </button>
 
             <button
               onClick={() => { setActiveTaskId(null); setView('tasks'); }}
-              className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition-colors ${
-                view === 'tasks' ? 'bg-blue-600/15 text-blue-400 border border-blue-500/25' : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
+              className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
+                view === 'tasks' ? 'bg-slate-700 text-white border border-slate-600 shadow-xs' : 'text-slate-300 hover:bg-slate-700/60 hover:text-white'
               }`}
             >
-              <ClipboardList size={16} className="shrink-0" />
+              <ClipboardList size={16} className="shrink-0 text-amber-300" />
               <span className="hidden md:inline truncate">Giao việc ({tasks.length})</span>
             </button>
 
             {currentUser?.role === 'ADMIN' && (
               <button
                 onClick={() => setView('users')}
-                className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition-colors ${
-                  view === 'users' ? 'bg-blue-600/15 text-blue-400 border border-blue-500/25' : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
+                className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
+                  view === 'users' ? 'bg-slate-700 text-white border border-slate-600 shadow-xs' : 'text-slate-300 hover:bg-slate-700/60 hover:text-white'
                 }`}
               >
-                <Users size={16} className="shrink-0" />
+                <Users size={16} className="shrink-0 text-indigo-300" />
                 <span className="hidden md:inline truncate">Tài khoản</span>
               </button>
             )}
@@ -1361,14 +1366,14 @@ export default function App() {
         </div>
 
         {/* User Profile & Logout */}
-        <div className="p-2 border-t border-slate-800 space-y-1.5">
-          <div className="p-2 rounded-xl bg-slate-800/50 border border-slate-700/50 flex items-center gap-2.5">
-            <div className="w-7 h-7 rounded-full bg-gradient-to-br from-emerald-500/30 to-blue-500/30 text-emerald-300 border border-emerald-500/30 flex items-center justify-center text-xs font-bold shrink-0">
+        <div className="p-2 border-t border-slate-700 space-y-1.5 bg-slate-900/30">
+          <div className="p-2 rounded-xl bg-slate-700/60 border border-slate-600/80 flex items-center gap-2.5">
+            <div className="w-7 h-7 rounded-full bg-amber-500 text-slate-900 flex items-center justify-center text-xs font-extrabold shrink-0">
               {currentUser?.username?.charAt(0).toUpperCase()}
             </div>
             <div className="hidden md:block overflow-hidden flex-1">
-              <div className="text-xs font-semibold text-slate-200 truncate">{currentUser?.fullName}</div>
-              <div className="text-[10px] text-slate-400 truncate font-mono">
+              <div className="text-xs font-bold text-slate-100 truncate">{currentUser?.fullName}</div>
+              <div className="text-[10px] text-slate-300 truncate font-mono">
                 @{currentUser?.username} • {currentUser?.role === 'ADMIN' ? 'Quản trị' : 'Nhân viên'}
               </div>
             </div>
@@ -1386,7 +1391,7 @@ export default function App() {
                   confirmPassword: ''
                 });
               }}
-              className="flex items-center justify-center gap-1.5 px-2 py-2 rounded-xl bg-slate-800/60 hover:bg-slate-800 border border-slate-700/60 text-[11px] text-slate-300 hover:text-amber-400 transition-colors"
+              className="flex items-center justify-center gap-1.5 px-2 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 border border-slate-600 text-[11px] font-medium text-slate-200 transition-colors"
               title="Đổi mật khẩu cá nhân"
             >
               <KeyRound size={13} className="shrink-0 text-amber-400" />
@@ -1395,7 +1400,7 @@ export default function App() {
 
             <button
               onClick={handleLogout}
-              className="flex items-center justify-center gap-1.5 px-2 py-2 rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/25 text-[11px] text-red-400 transition-colors"
+              className="flex items-center justify-center gap-1.5 px-2 py-2 rounded-xl bg-red-900/40 hover:bg-red-800/60 border border-red-700/60 text-[11px] font-medium text-red-200 transition-colors"
               title="Đăng xuất tài khoản"
             >
               <LogOut size={13} className="shrink-0" />
@@ -1408,9 +1413,9 @@ export default function App() {
       {/* MAIN CONTENT */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         {/* TOPBAR */}
-        <header className="h-14 bg-slate-900/80 backdrop-blur-md border-b border-slate-800 px-4 flex items-center justify-between shrink-0 print:hidden">
+        <header className="h-14 bg-slate-50 border-b border-slate-300 px-4 flex items-center justify-between shrink-0 print:hidden">
           <div className="flex items-center gap-3 min-w-0">
-            <h1 className="text-sm font-semibold text-slate-100 truncate">
+            <h1 className="text-sm font-bold text-slate-800 truncate">
               {view === 'dashboard' && 'Bảng điều khiển Tổng quan'}
               {view === 'list' && 'Danh sách Hợp đồng Mua sắm'}
               {view === 'detail' && 'Chi tiết Hợp đồng'}
@@ -1419,8 +1424,8 @@ export default function App() {
               {view === 'tasks' && 'Quản lý Giao việc & Tiến độ'}
               {view === 'users' && 'Phân quyền & Tài khoản'}
             </h1>
-            <span className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-800/80 border border-slate-700/60 text-[11px] text-slate-300 shrink-0">
-              <Calendar size={12} className="text-blue-400" />
+            <span className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-200/80 border border-slate-300 text-[11px] text-slate-700 font-medium shrink-0">
+              <Calendar size={12} className="text-slate-600" />
               <span>{vietnameseDateText} • {nowClock}</span>
             </span>
           </div>
@@ -1430,31 +1435,31 @@ export default function App() {
             <div className="relative">
               <button
                 onClick={() => setNotifOpen(!notifOpen)}
-                className="relative p-2 rounded-xl bg-slate-800/70 hover:bg-slate-800 text-slate-300 border border-slate-700/60"
+                className="relative p-2 rounded-xl bg-slate-200/80 hover:bg-slate-300/70 text-slate-700 border border-slate-300"
                 title="Thông báo hệ thống"
               >
                 <Bell size={16} />
                 {unreadNotifCount > 0 && (
-                  <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center">
+                  <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center">
                     {unreadNotifCount}
                   </span>
                 )}
               </button>
 
               {notifOpen && (
-                <div className="absolute right-0 mt-2 w-80 bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl z-50 overflow-hidden">
-                  <div className="px-3.5 py-2.5 border-b border-slate-800 flex items-center justify-between text-xs">
-                    <span className="font-semibold text-slate-200">Thông báo ({unreadNotifCount} mới)</span>
+                <div className="absolute right-0 mt-2 w-80 bg-slate-50 border border-slate-300 rounded-2xl shadow-xl z-50 overflow-hidden">
+                  <div className="px-3.5 py-2.5 border-b border-slate-200 flex items-center justify-between text-xs bg-slate-100">
+                    <span className="font-bold text-slate-800">Thông báo ({unreadNotifCount} mới)</span>
                     {unreadNotifCount > 0 && (
                       <button
                         onClick={() => setNotifications(prev => prev.map(n => n.userId === currentUser?.id ? { ...n, read: true } : n))}
-                        className="text-[11px] text-blue-400 hover:underline"
+                        className="text-[11px] text-blue-700 font-medium hover:underline"
                       >
                         Đánh dấu đã đọc
                       </button>
                     )}
                   </div>
-                  <div className="max-h-72 overflow-y-auto divide-y divide-slate-800/70">
+                  <div className="max-h-72 overflow-y-auto divide-y divide-slate-200">
                     {myNotifications.length === 0 ? (
                       <div className="p-4 text-center text-xs text-slate-500">Chưa có thông báo nào.</div>
                     ) : (
@@ -1469,11 +1474,11 @@ export default function App() {
                             }
                             setNotifOpen(false);
                           }}
-                          className={`p-3 text-xs cursor-pointer hover:bg-slate-800/60 ${!n.read ? 'bg-blue-500/5' : ''}`}
+                          className={`p-3 text-xs cursor-pointer hover:bg-slate-100 ${!n.read ? 'bg-amber-50/70' : ''}`}
                         >
-                          <div className="font-semibold text-slate-200">{n.title}</div>
-                          <div className="text-[11px] text-slate-400 mt-0.5">{n.body}</div>
-                          <div className="text-[10px] text-slate-500 mt-1">{n.createdAt}</div>
+                          <div className="font-semibold text-slate-800">{n.title}</div>
+                          <div className="text-[11px] text-slate-600 mt-0.5">{n.body}</div>
+                          <div className="text-[10px] text-slate-400 mt-1">{n.createdAt}</div>
                         </div>
                       ))
                     )}
@@ -1489,7 +1494,7 @@ export default function App() {
                     open: true,
                     data: { title: '', description: '', startDate: getToday(), dueDate: getToday(), assigneeIds: [] }
                   })}
-                  className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium px-3 py-2 rounded-xl shadow-lg shadow-emerald-600/20 transition-all active:scale-95"
+                  className="flex items-center gap-1.5 bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold px-3 py-2 rounded-xl shadow-sm transition-all active:scale-95"
                 >
                   <Plus size={15} />
                   <span>Giao việc</span>
@@ -1498,7 +1503,7 @@ export default function App() {
             ) : (view === 'orders' || view === 'order_detail') ? (
               <button
                 onClick={() => openOrderFormModal()}
-                className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium px-3 py-2 rounded-xl shadow-lg shadow-emerald-600/20 transition-all active:scale-95"
+                className="flex items-center gap-1.5 bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold px-3 py-2 rounded-xl shadow-sm transition-all active:scale-95"
               >
                 <Plus size={15} />
                 <span>Thêm đơn hàng</span>
@@ -1520,7 +1525,7 @@ export default function App() {
                     fileName: ''
                   }
                 })}
-                className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium px-3 py-2 rounded-xl shadow-lg shadow-blue-600/20 transition-all active:scale-95"
+                className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold px-3 py-2 rounded-xl shadow-sm transition-all active:scale-95"
               >
                 <Plus size={15} />
                 <span>Thêm hợp đồng</span>
@@ -1532,127 +1537,87 @@ export default function App() {
         {/* WORKSPACE */}
         <main className="flex-1 overflow-auto p-3 md:p-4">
           {/* BANNER CHÀO MỪNG, NGÀY THÁNG THỰC TẾ & LỜI CHÚC HÀI HƯỚC MỖI NGÀY */}
-          <div className="max-w-7xl mx-auto mb-4 bg-gradient-to-r from-blue-950/70 via-slate-900 to-emerald-950/60 border border-blue-500/25 rounded-2xl p-3.5 sm:p-4 shadow-lg print:hidden">
+          <div className="max-w-7xl mx-auto mb-4 bg-slate-50 border border-slate-300 rounded-2xl p-3.5 sm:p-4 shadow-xs print:hidden">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-extrabold tracking-wide px-2.5 py-0.5 rounded-lg bg-blue-600/20 text-blue-300 border border-blue-500/30">
-                    SMART VẬT TƯ
+                  <span className="text-xs font-extrabold px-2.5 py-0.5 rounded-lg bg-slate-800 text-amber-300">
+                    {'SMART VẬT TƯ'}
                   </span>
-                  <span className="text-xs text-slate-300 font-medium flex items-center gap-1">
-                    <Calendar size={13} className="text-emerald-400" />
+                  <span className="text-xs text-slate-600 font-semibold flex items-center gap-1">
+                    <Calendar size={13} className="text-slate-700" />
                     {vietnameseDateText} ({nowClock})
                   </span>
                 </div>
-                <p className="text-xs sm:text-sm font-medium text-slate-100">
-                  Xin chào <span className="text-blue-300 font-semibold">{currentUser.fullName}</span>! Chúc bạn một ngày làm việc vui vẻ, tràn đầy năng lượng và hiệu quả!
+                <p className="text-xs sm:text-sm font-medium text-slate-700">
+                  Xin chào <span className="text-slate-900 font-bold">{currentUser.fullName}</span>! Chúc bạn một ngày làm việc vui vẻ, tràn đầy năng lượng và hiệu quả!
                 </p>
               </div>
 
-              <div className="bg-slate-950/70 border border-amber-500/25 rounded-xl px-3.5 py-2.5 flex items-start gap-2.5 lg:max-w-xl">
-                <Sparkles size={16} className="text-amber-400 shrink-0 mt-0.5 animate-pulse" />
+              <div className="bg-amber-50/80 border border-amber-300/80 rounded-xl px-3.5 py-2.5 flex items-start gap-2.5 lg:max-w-xl">
+                <Sparkles size={16} className="text-amber-600 shrink-0 mt-0.5" />
                 <div className="text-xs leading-relaxed">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400 block">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800 block">
                     Góc vui vẻ hôm nay
                   </span>
-                  <span className="text-slate-200">{dailyFunnyWish}</span>
+                  <span className="text-slate-700 font-medium">{dailyFunnyWish}</span>
                 </div>
               </div>
             </div>
           </div>
 
-          {/* VIEW 1: DASHBOARD (6 THẺ THỐNG KÊ HỢP ĐỒNG & TỔNG QUAN GIAO VIỆC) */}
+          {/* VIEW 1: DASHBOARD (CHỈ HIỂN THỊ CÁC THẺ SỐ LIỆU TỔNG QUAN GỌN GÀNG) */}
           {view === 'dashboard' && (
             <div className="space-y-5 max-w-7xl mx-auto pb-6">
               {/* PHẦN 1: TỔNG QUAN HỢP ĐỒNG */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                    <FileText size={14} className="text-blue-400" />
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                    <FileText size={14} className="text-slate-700" />
                     <span>Tổng quan Hợp đồng Mua sắm</span>
                   </h2>
-                  <button onClick={() => { setStatusFilter('ALL'); setView('list'); }} className="text-xs text-blue-400 hover:underline">
+                  <button onClick={() => { setStatusFilter('ALL'); setView('list'); }} className="text-xs font-semibold text-slate-700 hover:text-slate-900 hover:underline">
                     Vào danh sách hợp đồng →
                   </button>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   {[
-                    { key: 'ALL', title: 'Tổng số hợp đồng', count: stats.ALL, color: 'text-blue-400', bg: 'bg-blue-500/10 border-blue-500/20', icon: FileText },
-                    { key: 'IN_PROGRESS', title: 'Đang thực hiện', count: stats.IN_PROGRESS, color: 'text-emerald-400', bg: 'bg-emerald-500/10 border-emerald-500/20', icon: CheckCircle2 },
-                    { key: 'NEED_SETTLEMENT', title: 'Cần quyết toán', count: stats.NEED_SETTLEMENT, color: 'text-red-400', bg: 'bg-red-500/10 border-red-500/20', icon: AlertCircle },
-                    { key: 'NEED_LIQUIDATION', title: 'Cần thanh lý', count: stats.NEED_LIQUIDATION, color: 'text-yellow-400', bg: 'bg-yellow-500/10 border-yellow-500/20', icon: ShieldAlert },
-                    { key: 'EXPIRING_SOON', title: 'Sắp hết hạn', count: stats.EXPIRING_SOON, color: 'text-orange-400', bg: 'bg-orange-500/10 border-orange-500/20', icon: Clock },
-                    { key: 'SETTLED', title: 'Đã quyết toán', count: stats.SETTLED, color: 'text-purple-400', bg: 'bg-purple-500/10 border-purple-500/20', icon: CheckSquare },
+                    { key: 'ALL', title: 'Tổng số hợp đồng', count: stats.ALL, color: 'text-slate-800', bg: 'bg-slate-200 border-slate-300', icon: FileText },
+                    { key: 'IN_PROGRESS', title: 'Đang thực hiện', count: stats.IN_PROGRESS, color: 'text-emerald-700', bg: 'bg-emerald-50 border-emerald-200', icon: CheckCircle2 },
+                    { key: 'NEED_SETTLEMENT', title: 'Cần quyết toán', count: stats.NEED_SETTLEMENT, color: 'text-red-700', bg: 'bg-red-50 border-red-200', icon: AlertCircle },
+                    { key: 'NEED_LIQUIDATION', title: 'Cần thanh lý', count: stats.NEED_LIQUIDATION, color: 'text-amber-700', bg: 'bg-amber-50 border-amber-200', icon: ShieldAlert },
+                    { key: 'EXPIRING_SOON', title: 'Sắp hết hạn', count: stats.EXPIRING_SOON, color: 'text-orange-700', bg: 'bg-orange-50 border-orange-200', icon: Clock },
+                    { key: 'SETTLED', title: 'Đã quyết toán', count: stats.SETTLED, color: 'text-purple-700', bg: 'bg-purple-50 border-purple-200', icon: CheckSquare },
                   ].map((card) => {
                     const IconComp = card.icon;
                     return (
                       <div
                         key={card.key}
                         onClick={() => { setStatusFilter(card.key); setCurrentPage(1); setView('list'); }}
-                        className="bg-slate-900 hover:bg-slate-800/80 border border-slate-800 hover:border-slate-700 rounded-xl p-3.5 flex items-center justify-between cursor-pointer transition-all group"
+                        className="bg-slate-50 hover:bg-white border border-slate-300 hover:border-slate-400 rounded-xl p-4 flex items-center justify-between cursor-pointer transition-all shadow-2xs group"
                       >
                         <div>
-                          <p className="text-xs font-medium text-slate-400 group-hover:text-slate-300">{card.title}</p>
-                          <p className={`text-xl font-bold mt-1 ${card.color}`}>{card.count}</p>
+                          <p className="text-xs font-semibold text-slate-600 group-hover:text-slate-800">{card.title}</p>
+                          <p className={`text-2xl font-extrabold mt-1 ${card.color}`}>{card.count}</p>
                         </div>
-                        <div className={`w-9 h-9 rounded-xl border flex items-center justify-center ${card.bg} ${card.color}`}>
-                          <IconComp size={18} />
+                        <div className={`w-10 h-10 rounded-xl border flex items-center justify-center ${card.bg} ${card.color}`}>
+                          <IconComp size={19} />
                         </div>
                       </div>
                     );
                   })}
                 </div>
-
-                {/* Quick Preview of Urgent Contracts */}
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
-                  <div className="flex items-center justify-between mb-3">
-                    <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Hợp đồng cần lưu ý gần đây</h3>
-                    <button onClick={() => setView('list')} className="text-xs text-blue-400 hover:underline">Xem tất cả →</button>
-                  </div>
-                  <div className="space-y-2">
-                    {contracts
-                      .filter(c => ['NEED_SETTLEMENT', 'NEED_LIQUIDATION', 'EXPIRING_SOON'].includes(calculateStatus(c).key))
-                      .slice(0, 5)
-                      .map(c => {
-                        const st = calculateStatus(c);
-                        return (
-                          <div
-                            key={c.id}
-                            onClick={() => { setActiveContractId(c.id); setView('detail'); }}
-                            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl bg-slate-950/60 hover:bg-slate-800/60 border border-slate-800/80 cursor-pointer transition-colors"
-                          >
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2">
-                                <span className="font-mono text-xs text-blue-400 font-medium">{c.code}</span>
-                                <span className="text-xs font-medium text-slate-200 truncate">{c.name}</span>
-                              </div>
-                              <div className="text-[11px] text-slate-500 mt-0.5">{c.partner} • Giá trị: {formatCurrency(c.totalValue)}</div>
-                            </div>
-                            <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border shrink-0 self-start sm:self-center ${st.color}`}>
-                              <span>{st.icon}</span>
-                              <span>{st.label}</span>
-                            </span>
-                          </div>
-                        );
-                      })}
-                    {contracts.filter(c => ['NEED_SETTLEMENT', 'NEED_LIQUIDATION', 'EXPIRING_SOON'].includes(calculateStatus(c).key)).length === 0 && (
-                      <div className="text-center py-6 text-xs text-slate-500">
-                        Hiện chưa có hợp đồng nào quá hạn, cần quyết toán hoặc cần thanh lý.
-                      </div>
-                    )}
-                  </div>
-                </div>
               </div>
 
               {/* PHẦN 2: BẢNG TỔNG QUAN GIAO VIỆC */}
-              <div className="space-y-3 pt-2 border-t border-slate-800/80">
+              <div className="space-y-3 pt-3 border-t border-slate-300">
                 <div className="flex items-center justify-between">
-                  <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                    <ClipboardList size={14} className="text-emerald-400" />
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                    <ClipboardList size={14} className="text-emerald-700" />
                     <span>Tổng quan Quản lý Giao việc</span>
                   </h2>
-                  <button onClick={() => { setTaskStatusFilter('ALL'); setActiveTaskId(null); setView('tasks'); }} className="text-xs text-emerald-400 hover:underline">
+                  <button onClick={() => { setTaskStatusFilter('ALL'); setActiveTaskId(null); setView('tasks'); }} className="text-xs font-semibold text-emerald-700 hover:underline">
                     Vào mục giao việc →
                   </button>
                 </div>
@@ -1660,23 +1625,23 @@ export default function App() {
                 {/* 6 Thẻ thống kê trạng thái Giao việc */}
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
                   {[
-                    { key: 'ALL', label: 'Tổng công việc', count: taskStats.ALL, color: 'text-blue-400', bg: 'bg-blue-500/10 border-blue-500/20', icon: ClipboardList },
-                    { key: 'NEW', label: 'Mới giao / Đã nhận', count: taskStats.NEW, color: 'text-sky-400', bg: 'bg-sky-500/10 border-sky-500/20', icon: Bell },
-                    { key: 'IN_PROGRESS', label: 'Đang thực hiện', count: taskStats.IN_PROGRESS, color: 'text-indigo-400', bg: 'bg-indigo-500/10 border-indigo-500/20', icon: Clock },
-                    { key: 'PENDING_APPROVAL', label: 'Chờ duyệt', count: taskStats.PENDING_APPROVAL, color: 'text-amber-400', bg: 'bg-amber-500/10 border-amber-500/20', icon: CheckSquare },
-                    { key: 'OVERDUE', label: 'Quá hạn', count: taskStats.OVERDUE, color: 'text-red-400', bg: 'bg-red-500/10 border-red-500/20', icon: AlertCircle },
-                    { key: 'COMPLETED', label: 'Đã hoàn thành', count: taskStats.COMPLETED, color: 'text-emerald-400', bg: 'bg-emerald-500/10 border-emerald-500/20', icon: CheckCircle2 },
+                    { key: 'ALL', label: 'Tổng công việc', count: taskStats.ALL, color: 'text-slate-800', bg: 'bg-slate-200 border-slate-300', icon: ClipboardList },
+                    { key: 'NEW', label: 'Mới giao / Đã nhận', count: taskStats.NEW, color: 'text-sky-700', bg: 'bg-sky-50 border-sky-200', icon: Bell },
+                    { key: 'IN_PROGRESS', label: 'Đang thực hiện', count: taskStats.IN_PROGRESS, color: 'text-indigo-700', bg: 'bg-indigo-50 border-indigo-200', icon: Clock },
+                    { key: 'PENDING_APPROVAL', label: 'Chờ duyệt', count: taskStats.PENDING_APPROVAL, color: 'text-amber-700', bg: 'bg-amber-50 border-amber-200', icon: CheckSquare },
+                    { key: 'OVERDUE', label: 'Quá hạn', count: taskStats.OVERDUE, color: 'text-red-700', bg: 'bg-red-50 border-red-200', icon: AlertCircle },
+                    { key: 'COMPLETED', label: 'Đã hoàn thành', count: taskStats.COMPLETED, color: 'text-emerald-700', bg: 'bg-emerald-50 border-emerald-200', icon: CheckCircle2 },
                   ].map((card) => {
                     const IconComp = card.icon;
                     return (
                       <div
                         key={card.key}
                         onClick={() => { setTaskStatusFilter(card.key); setActiveTaskId(null); setView('tasks'); }}
-                        className="bg-slate-900 hover:bg-slate-800/80 border border-slate-800 hover:border-slate-700 rounded-xl p-3 flex items-center justify-between cursor-pointer transition-all group"
+                        className="bg-slate-50 hover:bg-white border border-slate-300 hover:border-slate-400 rounded-xl p-3.5 flex items-center justify-between cursor-pointer transition-all shadow-2xs group"
                       >
                         <div className="min-w-0">
-                          <p className="text-[11px] font-medium text-slate-400 group-hover:text-slate-300 truncate">{card.label}</p>
-                          <p className={`text-lg font-bold mt-1 ${card.color}`}>{card.count}</p>
+                          <p className="text-[11px] font-semibold text-slate-600 group-hover:text-slate-800 truncate">{card.label}</p>
+                          <p className={`text-xl font-extrabold mt-1 ${card.color}`}>{card.count}</p>
                         </div>
                         <div className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 ${card.bg} ${card.color}`}>
                           <IconComp size={15} />
@@ -1685,82 +1650,15 @@ export default function App() {
                     );
                   })}
                 </div>
-
-                {/* Bảng danh sách công việc tóm tắt trên Tổng quan */}
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
-                  <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
-                    <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Danh sách công việc đang theo dõi</h3>
-                    <button onClick={() => { setActiveTaskId(null); setView('tasks'); }} className="text-xs text-emerald-400 hover:underline">Xem tất cả →</button>
-                  </div>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-xs text-left">
-                      <thead className="text-[11px] text-slate-400 uppercase bg-slate-950/80 border-b border-slate-800">
-                        <tr>
-                          <th className="px-4 py-2.5 w-12">STT</th>
-                          <th className="px-4 py-2.5">Tiêu đề công việc</th>
-                          <th className="px-4 py-2.5">Nhân viên thực hiện</th>
-                          <th className="px-4 py-2.5 w-32">Hạn hoàn thành</th>
-                          <th className="px-4 py-2.5 w-32">Ngày hoàn thành</th>
-                          <th className="px-4 py-2.5 w-36">Trạng thái</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-800/70">
-                        {tasks.slice(0, 5).map((task, idx) => {
-                          const overallKey = getEffectiveTaskStatus(task);
-                          const meta = TASK_STATUS_META[overallKey] || TASK_STATUS_META.NEW;
-                          const activeSubs = (task.subtasks || []).filter(s => s.status !== 'TRANSFERRED');
-                          const completedDates = activeSubs.map(s => s.completedDate).filter(Boolean).sort();
-                          const latestCompletedDate = completedDates.length > 0 ? completedDates[completedDates.length - 1] : '';
-                          const isOverdue = overallKey === 'OVERDUE';
-
-                          return (
-                            <tr
-                              key={task.id}
-                              onClick={() => { setActiveTaskId(task.id); setView('tasks'); }}
-                              className="hover:bg-slate-800/50 transition-colors cursor-pointer"
-                            >
-                              <td className="px-4 py-2.5 text-slate-500">{idx + 1}</td>
-                              <td className="px-4 py-2.5 font-medium text-slate-200 max-w-xs truncate">{task.title}</td>
-                              <td className="px-4 py-2.5 text-slate-300 truncate max-w-[200px]">
-                                {activeSubs.map(s => s.assigneeName).join(', ') || '---'}
-                              </td>
-                              <td className="px-4 py-2.5">
-                                <span className={isOverdue ? 'text-red-400 font-semibold' : 'text-slate-300'}>
-                                  {formatDate(task.dueDate)}
-                                </span>
-                              </td>
-                              <td className="px-4 py-2.5 text-emerald-400 font-medium">
-                                {latestCompletedDate ? formatDate(latestCompletedDate) : '---'}
-                              </td>
-                              <td className="px-4 py-2.5">
-                                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium border ${meta.color}`}>
-                                  <span>{meta.icon}</span>
-                                  <span>{meta.label}</span>
-                                </span>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                        {tasks.length === 0 && (
-                          <tr>
-                            <td colSpan={6} className="text-center py-6 text-slate-500 text-xs">
-                              Chưa có công việc nào được giao trong hệ thống.
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
               </div>
             </div>
           )}
 
-          {/* VIEW 2: CONTRACT LIST (GỌN GÀNG, KHÔNG CUỘN NGANG, CÓ PROGRESS BAR) */}
+          {/* VIEW 2: CONTRACT LIST */}
           {view === 'list' && (
             <div className="flex flex-col h-full max-w-7xl mx-auto space-y-3">
               {/* Filter & Search Bar */}
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 flex flex-col md:flex-row gap-2.5 justify-between items-stretch md:items-center">
+              <div className="bg-slate-50 border border-slate-300 rounded-2xl p-3 flex flex-col md:flex-row gap-2.5 justify-between items-stretch md:items-center shadow-2xs">
                 <div className="flex flex-wrap items-center gap-2 flex-1">
                   <div className="relative flex-1 min-w-[200px] max-w-xs">
                     <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
@@ -1769,7 +1667,7 @@ export default function App() {
                       value={searchQuery}
                       onChange={(e) => { setSearchQuery(e.target.value); setCurrentPage(1); }}
                       placeholder="Tìm số HĐ, tên HĐ, đối tác..."
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-8 pr-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                      className="w-full bg-white border border-slate-300 rounded-xl pl-8 pr-3 py-1.5 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-slate-600"
                     />
                   </div>
 
@@ -1778,7 +1676,7 @@ export default function App() {
                     <select
                       value={statusFilter}
                       onChange={(e) => { setStatusFilter(e.target.value); setCurrentPage(1); }}
-                      className="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-blue-500"
+                      className="bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-slate-600"
                     >
                       <option value="ALL">Tất cả trạng thái ({stats.ALL})</option>
                       <option value="IN_PROGRESS">🟢 Đang thực hiện ({stats.IN_PROGRESS})</option>
@@ -1793,7 +1691,7 @@ export default function App() {
                 <div className="flex items-center gap-2">
                   <button
                     onClick={handleExportExcel}
-                    className="flex items-center gap-1.5 bg-emerald-600/15 hover:bg-emerald-600/25 text-emerald-400 border border-emerald-500/30 text-xs font-medium px-3 py-1.5 rounded-xl transition-colors"
+                    className="flex items-center gap-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-semibold px-3 py-1.5 rounded-xl transition-colors"
                   >
                     <FileDown size={14} />
                     <span>Xuất Excel</span>
@@ -1802,24 +1700,24 @@ export default function App() {
               </div>
 
               {/* Compact Fixed Table */}
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden flex-1 flex flex-col min-h-0">
+              <div className="bg-slate-50 border border-slate-300 rounded-2xl overflow-hidden flex-1 flex flex-col min-h-0 shadow-2xs">
                 <div className="overflow-y-auto flex-1">
                   <table className="w-full text-[12px] text-left table-fixed">
-                    <thead className="text-[11px] text-slate-400 uppercase bg-slate-950/90 sticky top-0 z-10 border-b border-slate-800">
+                    <thead className="text-[11px] text-slate-700 font-bold uppercase bg-slate-200/80 sticky top-0 z-10 border-b border-slate-300">
                       <tr>
-                        <th className="px-3 py-2.5 font-medium w-11">STT</th>
-                        <th className="px-3 py-2.5 font-medium w-28 cursor-pointer hover:text-slate-200" onClick={() => handleSort('code')}>
+                        <th className="px-3 py-2.5 w-11">STT</th>
+                        <th className="px-3 py-2.5 w-28 cursor-pointer hover:text-slate-900" onClick={() => handleSort('code')}>
                           <div className="flex items-center gap-1">Số HĐ <ArrowUpDown size={11} /></div>
                         </th>
-                        <th className="px-3 py-2.5 font-medium pr-3">Tên HĐ & Đối tác</th>
-                        <th className="px-3 py-2.5 font-medium w-40 cursor-pointer hover:text-slate-200" onClick={() => handleSort('totalValue')}>
+                        <th className="px-3 py-2.5 pr-3">Tên HĐ & Đối tác</th>
+                        <th className="px-3 py-2.5 w-40 cursor-pointer hover:text-slate-900" onClick={() => handleSort('totalValue')}>
                           <div className="flex items-center gap-1">Tiến độ nhập <ArrowUpDown size={11} /></div>
                         </th>
-                        <th className="px-3 py-2.5 font-medium w-44">Trạng thái</th>
-                        <th className="px-3 py-2.5 font-medium text-center w-14">Xem</th>
+                        <th className="px-3 py-2.5 w-44">Trạng thái</th>
+                        <th className="px-3 py-2.5 text-center w-14">Xem</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-800/70">
+                    <tbody className="divide-y divide-slate-200 bg-white/70">
                       {paginatedContracts.map((contract, index) => {
                         const totalImport = (contract.imports || []).reduce((sum, imp) => sum + Number(imp.value || 0), 0);
                         const remaining = Math.max(0, Number(contract.totalValue || 0) - totalImport);
@@ -1831,35 +1729,35 @@ export default function App() {
                           <tr
                             key={contract.id}
                             onClick={() => { setActiveContractId(contract.id); setView('detail'); }}
-                            className="hover:bg-slate-800/50 transition-colors cursor-pointer"
+                            className="hover:bg-slate-100/90 transition-colors cursor-pointer"
                           >
                             <td className="px-3 py-2.5 text-slate-500 truncate">{rowNumber}</td>
-                            <td className="px-3 py-2.5 font-mono text-blue-400 truncate" title={contract.code}>{contract.code}</td>
+                            <td className="px-3 py-2.5 font-mono font-semibold text-blue-700 truncate" title={contract.code}>{contract.code}</td>
                             <td className="px-3 py-2.5 pr-3 truncate">
-                              <div className="font-medium text-slate-200 truncate" title={contract.name}>{contract.name}</div>
+                              <div className="font-semibold text-slate-800 truncate" title={contract.name}>{contract.name}</div>
                               <div className="text-[11px] text-slate-500 mt-0.5 truncate" title={contract.partner}>{contract.partner}</div>
                             </td>
                             <td className="px-3 py-2.5">
                               <div className="flex justify-between items-end text-[10px] mb-1">
-                                <span className="text-emerald-400 font-medium truncate" title={`Đã nhập: ${formatCurrency(totalImport)}`}>
+                                <span className="text-emerald-700 font-semibold truncate" title={`Đã nhập: ${formatCurrency(totalImport)}`}>
                                   {formatCurrency(totalImport)}
                                 </span>
-                                <span className="text-slate-400 font-medium ml-1 truncate" title={`Tổng HĐ: ${formatCurrency(contract.totalValue)}`}>
+                                <span className="text-slate-600 font-medium ml-1 truncate" title={`Tổng HĐ: ${formatCurrency(contract.totalValue)}`}>
                                   {formatCurrency(contract.totalValue)}
                                 </span>
                               </div>
-                              <div className="w-full bg-slate-800 rounded-full h-1 overflow-hidden">
+                              <div className="w-full bg-slate-200 rounded-full h-1.5 overflow-hidden">
                                 <div
-                                  className={`h-full rounded-full transition-all duration-500 ${percent >= 100 ? 'bg-emerald-500' : 'bg-blue-500'}`}
+                                  className={`h-full rounded-full transition-all duration-500 ${percent >= 100 ? 'bg-emerald-600' : 'bg-slate-700'}`}
                                   style={{ width: `${percent}%` }}
                                 />
                               </div>
-                              <div className="text-[10px] text-right text-orange-400/90 mt-1 truncate">
+                              <div className="text-[10px] text-right text-orange-700 font-medium mt-1 truncate">
                                 Còn: {formatCurrency(remaining)}
                               </div>
                             </td>
                             <td className="px-3 py-2.5 truncate">
-                              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium border ${status.color}`}>
+                              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${status.color}`}>
                                 <span>{status.icon}</span>
                                 <span className="truncate">{status.label}</span>
                               </span>
@@ -1867,7 +1765,7 @@ export default function App() {
                             <td className="px-3 py-2.5 text-center" onClick={(e) => e.stopPropagation()}>
                               <button
                                 onClick={() => { setActiveContractId(contract.id); setView('detail'); }}
-                                className="text-slate-400 hover:text-blue-400 p-1.5 transition-colors bg-slate-950 rounded-lg border border-slate-800 hover:border-blue-500/40"
+                                className="text-slate-600 hover:text-slate-900 p-1.5 transition-colors bg-slate-100 rounded-lg border border-slate-300"
                                 title="Xem chi tiết"
                               >
                                 <Eye size={14} />
@@ -1888,21 +1786,21 @@ export default function App() {
                 </div>
 
                 {/* Pagination */}
-                <div className="px-4 py-2.5 bg-slate-950/60 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
+                <div className="px-4 py-2.5 bg-slate-100 border-t border-slate-300 flex items-center justify-between text-xs text-slate-600">
                   <span>Hiển thị {paginatedContracts.length} / {filteredContracts.length} hợp đồng</span>
                   <div className="flex items-center gap-1.5">
                     <button
                       disabled={currentPage <= 1}
                       onClick={() => setCurrentPage(p => p - 1)}
-                      className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 disabled:opacity-40 hover:bg-slate-800"
+                      className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 disabled:opacity-40 hover:bg-slate-100"
                     >
                       Trước
                     </button>
-                    <span className="px-2 text-slate-300">Trang {currentPage}/{totalPages}</span>
+                    <span className="px-2 font-medium text-slate-700">Trang {currentPage}/{totalPages}</span>
                     <button
                       disabled={currentPage >= totalPages}
                       onClick={() => setCurrentPage(p => p + 1)}
-                      className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 disabled:opacity-40 hover:bg-slate-800"
+                      className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 disabled:opacity-40 hover:bg-slate-100"
                     >
                       Sau
                     </button>
@@ -1925,7 +1823,7 @@ export default function App() {
                 <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
                   <button
                     onClick={() => setView('list')}
-                    className="flex items-center gap-1.5 text-xs text-slate-400 hover:text-slate-200 bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-xl"
+                    className="flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 bg-white border border-slate-200 px-3 py-1.5 rounded-xl shadow-2xs"
                   >
                     <ChevronLeft size={15} /> Quay lại danh sách
                   </button>
@@ -1933,7 +1831,7 @@ export default function App() {
                   <div className="flex items-center gap-2">
                     <button
                       onClick={() => window.print()}
-                      className="flex items-center gap-1.5 text-xs text-slate-300 bg-slate-900 hover:bg-slate-800 border border-slate-800 px-3 py-1.5 rounded-xl"
+                      className="flex items-center gap-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl shadow-2xs"
                     >
                       <Printer size={14} /> In hợp đồng
                     </button>
@@ -1941,13 +1839,13 @@ export default function App() {
                       <>
                         <button
                           onClick={() => setContractModal({ open: true, data: activeContract })}
-                          className="flex items-center gap-1.5 text-xs text-amber-400 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 px-3 py-1.5 rounded-xl"
+                          className="flex items-center gap-1.5 text-xs font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-3 py-1.5 rounded-xl"
                         >
                           <Edit size={14} /> Sửa HĐ
                         </button>
                         <button
                           onClick={() => handleDeleteContract(activeContract.id)}
-                          className="flex items-center gap-1.5 text-xs text-red-400 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 px-3 py-1.5 rounded-xl"
+                          className="flex items-center gap-1.5 text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-100 border border-red-200 px-3 py-1.5 rounded-xl"
                         >
                           <Trash2 size={14} /> Xóa HĐ
                         </button>
@@ -1957,65 +1855,65 @@ export default function App() {
                 </div>
 
                 {/* General Info Card */}
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 border-b border-slate-800 pb-4">
+                <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-2xs">
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 border-b border-slate-200 pb-4">
                     <div>
                       <div className="flex items-center gap-2.5">
-                        <span className="font-mono text-xs bg-blue-500/15 text-blue-400 border border-blue-500/30 px-2.5 py-0.5 rounded-lg">
+                        <span className="font-mono text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200 px-2.5 py-0.5 rounded-lg">
                           {activeContract.code}
                         </span>
-                        <span className={`inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-xs font-medium border ${status.color}`}>
+                        <span className={`inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-xs font-semibold border ${status.color}`}>
                           <span>{status.icon}</span>
                           <span>{status.label}</span>
                         </span>
                       </div>
-                      <h2 className="text-lg font-bold text-slate-100 mt-2">{activeContract.name}</h2>
-                      <p className="text-xs text-slate-400 mt-1">Đối tác cung cấp: <strong className="text-slate-200">{activeContract.partner}</strong></p>
+                      <h2 className="text-lg font-bold text-slate-900 mt-2">{activeContract.name}</h2>
+                      <p className="text-xs text-slate-500 mt-1">Đối tác cung cấp: <strong className="text-slate-800">{activeContract.partner}</strong></p>
                     </div>
                   </div>
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                     <div>
                       <span className="text-slate-500 block">Ngày ký hợp đồng</span>
-                      <span className="text-slate-200 font-medium mt-0.5 block">{formatDate(activeContract.signedAt)}</span>
+                      <span className="text-slate-800 font-semibold mt-0.5 block">{formatDate(activeContract.signedAt)}</span>
                     </div>
                     <div>
                       <span className="text-slate-500 block">Ngày hết hạn</span>
-                      <span className="text-slate-200 font-medium mt-0.5 block">{formatDate(activeContract.expiresAt)}</span>
+                      <span className="text-slate-800 font-semibold mt-0.5 block">{formatDate(activeContract.expiresAt)}</span>
                     </div>
                     <div>
                       <span className="text-slate-500 block">Nhân viên được giao việc</span>
-                      <span className="text-emerald-400 font-medium mt-0.5 block">
+                      <span className="text-emerald-700 font-semibold mt-0.5 block">
                         {users.find(u => u.id === activeContract.assignedTo)?.fullName || activeContract.manager || 'Chưa giao việc'}
                       </span>
                     </div>
                     <div>
                       <span className="text-slate-500 block">File hợp đồng</span>
-                      <span className="text-blue-400 font-medium mt-0.5 block truncate">
+                      <span className="text-blue-600 font-semibold mt-0.5 block truncate">
                         {activeContract.fileName || 'Chưa đính kèm'}
                       </span>
                     </div>
                   </div>
 
                   {activeContract.note && (
-                    <div className="text-xs bg-slate-950/60 p-3 rounded-xl border border-slate-800/80 text-slate-400">
-                      <strong className="text-slate-300">Ghi chú:</strong> {activeContract.note}
+                    <div className="text-xs bg-slate-50 p-3 rounded-xl border border-slate-200 text-slate-600">
+                      <strong className="text-slate-800">Ghi chú:</strong> {activeContract.note}
                     </div>
                   )}
 
                   {/* Financial Summary */}
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
-                    <div className="bg-slate-950 border border-slate-800 rounded-xl p-3.5">
-                      <span className="text-[11px] text-slate-400 block">Tổng giá trị hợp đồng</span>
-                      <span className="text-base font-bold text-slate-100 mt-1 block">{formatCurrency(activeContract.totalValue)}</span>
+                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+                      <span className="text-[11px] font-medium text-slate-500 block">Tổng giá trị hợp đồng</span>
+                      <span className="text-base font-extrabold text-slate-900 mt-1 block">{formatCurrency(activeContract.totalValue)}</span>
                     </div>
-                    <div className="bg-slate-950 border border-slate-800 rounded-xl p-3.5">
-                      <span className="text-[11px] text-slate-400 block">Tổng giá trị đã nhập</span>
-                      <span className="text-base font-bold text-emerald-400 mt-1 block">{formatCurrency(totalImported)}</span>
+                    <div className="bg-emerald-50/60 border border-emerald-200 rounded-xl p-3.5">
+                      <span className="text-[11px] font-medium text-emerald-700 block">Tổng giá trị đã nhập</span>
+                      <span className="text-base font-extrabold text-emerald-600 mt-1 block">{formatCurrency(totalImported)}</span>
                     </div>
-                    <div className="bg-slate-950 border border-slate-800 rounded-xl p-3.5">
-                      <span className="text-[11px] text-slate-400 block">Giá trị còn lại</span>
-                      <span className={`text-base font-bold mt-1 block ${remainingValue < 0 ? 'text-red-400' : 'text-orange-400'}`}>
+                    <div className="bg-orange-50/60 border border-orange-200 rounded-xl p-3.5">
+                      <span className="text-[11px] font-medium text-orange-700 block">Giá trị còn lại</span>
+                      <span className={`text-base font-extrabold mt-1 block ${remainingValue < 0 ? 'text-red-600' : 'text-orange-600'}`}>
                         {formatCurrency(remainingValue)}
                       </span>
                     </div>
@@ -2023,10 +1921,10 @@ export default function App() {
                 </div>
 
                 {/* Section: Đợt nhập vật tư */}
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+                <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs">
                   <div className="flex items-center justify-between mb-3">
-                    <h3 className="text-sm font-semibold text-slate-200 flex items-center gap-2">
-                      <ArrowDownToLine size={16} className="text-blue-400" />
+                    <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+                      <ArrowDownToLine size={16} className="text-blue-600" />
                       <span>Danh sách Đợt nhập vật tư ({(activeContract.imports || []).length})</span>
                     </h3>
                     {editable && (
@@ -2035,7 +1933,7 @@ export default function App() {
                           open: true,
                           data: { date: getToday(), invoiceNum: '', value: '', fileName: '', note: '' }
                         })}
-                        className="flex items-center gap-1 bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium px-3 py-1.5 rounded-xl transition-colors print:hidden"
+                        className="flex items-center gap-1 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold px-3 py-1.5 rounded-xl transition-colors print:hidden"
                       >
                         <Plus size={14} /> Thêm đợt nhập
                       </button>
@@ -2044,7 +1942,7 @@ export default function App() {
 
                   <div className="overflow-x-auto">
                     <table className="w-full text-xs text-left">
-                      <thead className="text-[11px] text-slate-400 uppercase bg-slate-950 border-b border-slate-800">
+                      <thead className="text-[11px] text-slate-600 font-bold uppercase bg-slate-50 border-b border-slate-200">
                         <tr>
                           <th className="px-3 py-2.5 w-12">STT</th>
                           <th className="px-3 py-2.5">Ngày nhập</th>
@@ -2055,27 +1953,27 @@ export default function App() {
                           {editable && <th className="px-3 py-2.5 text-center print:hidden">Thao tác</th>}
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-800">
+                      <tbody className="divide-y divide-slate-100">
                         {(activeContract.imports || []).map((imp, idx) => (
-                          <tr key={imp.id} className="hover:bg-slate-800/30">
+                          <tr key={imp.id} className="hover:bg-slate-50">
                             <td className="px-3 py-2.5 text-slate-500">{idx + 1}</td>
-                            <td className="px-3 py-2.5 text-slate-200">{formatDate(imp.date)}</td>
-                            <td className="px-3 py-2.5 font-mono text-blue-400">{imp.invoiceNum}</td>
-                            <td className="px-3 py-2.5 font-semibold text-emerald-400">{formatCurrency(imp.value)}</td>
-                            <td className="px-3 py-2.5 text-slate-400">{imp.fileName || '---'}</td>
-                            <td className="px-3 py-2.5 text-slate-400">{imp.note || '---'}</td>
+                            <td className="px-3 py-2.5 text-slate-800">{formatDate(imp.date)}</td>
+                            <td className="px-3 py-2.5 font-mono font-semibold text-blue-600">{imp.invoiceNum}</td>
+                            <td className="px-3 py-2.5 font-bold text-emerald-600">{formatCurrency(imp.value)}</td>
+                            <td className="px-3 py-2.5 text-slate-600">{imp.fileName || '---'}</td>
+                            <td className="px-3 py-2.5 text-slate-600">{imp.note || '---'}</td>
                             {editable && (
                               <td className="px-3 py-2.5 text-center print:hidden">
                                 <div className="inline-flex gap-1">
                                   <button
                                     onClick={() => setImportModal({ open: true, data: imp })}
-                                    className="p-1 text-slate-400 hover:text-amber-400"
+                                    className="p-1 text-slate-500 hover:text-amber-600"
                                   >
                                     <Edit size={13} />
                                   </button>
                                   <button
                                     onClick={() => handleDeleteImport(imp.id)}
-                                    className="p-1 text-slate-400 hover:text-red-400"
+                                    className="p-1 text-slate-500 hover:text-red-600"
                                   >
                                     <Trash2 size={13} />
                                   </button>
@@ -2086,7 +1984,7 @@ export default function App() {
                         ))}
                         {(activeContract.imports || []).length === 0 && (
                           <tr>
-                            <td colSpan={editable ? 7 : 6} className="text-center py-6 text-slate-500">
+                            <td colSpan={editable ? 7 : 6} className="text-center py-6 text-slate-400">
                               Chưa có đợt nhập vật tư nào được ghi nhận.
                             </td>
                           </tr>
@@ -2097,10 +1995,10 @@ export default function App() {
                 </div>
 
                 {/* Section: Giao hồ sơ quyết toán */}
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+                <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs">
                   <div className="flex items-center justify-between mb-3">
-                    <h3 className="text-sm font-semibold text-slate-200 flex items-center gap-2">
-                      <FolderCheck size={16} className="text-purple-400" />
+                    <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+                      <FolderCheck size={16} className="text-purple-600" />
                       <span>Thông tin Giao hồ sơ quyết toán</span>
                     </h3>
                     {editable && !activeContract.settlement && (
@@ -2109,7 +2007,7 @@ export default function App() {
                           open: true,
                           data: { date: getToday(), fileName: '', note: '' }
                         })}
-                        className="flex items-center gap-1 bg-purple-600 hover:bg-purple-500 text-white text-xs font-medium px-3 py-1.5 rounded-xl transition-colors print:hidden"
+                        className="flex items-center gap-1 bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold px-3 py-1.5 rounded-xl transition-colors print:hidden"
                       >
                         <CheckSquare size={14} /> Giao hồ sơ quyết toán
                       </button>
@@ -2119,7 +2017,7 @@ export default function App() {
                   {activeContract.settlement ? (
                     <div className="overflow-x-auto">
                       <table className="w-full text-xs text-left">
-                        <thead className="text-[11px] text-slate-400 uppercase bg-slate-950 border-b border-slate-800">
+                        <thead className="text-[11px] text-slate-600 font-bold uppercase bg-slate-50 border-b border-slate-200">
                           <tr>
                             <th className="px-3 py-2.5 w-12">STT</th>
                             <th className="px-3 py-2.5">Ngày giao hồ sơ</th>
@@ -2131,21 +2029,21 @@ export default function App() {
                         <tbody>
                           <tr>
                             <td className="px-3 py-2.5 text-slate-500">1</td>
-                            <td className="px-3 py-2.5 font-medium text-purple-400">{formatDate(activeContract.settlement.date)}</td>
-                            <td className="px-3 py-2.5 text-slate-300">{activeContract.settlement.fileName || '---'}</td>
-                            <td className="px-3 py-2.5 text-slate-400">{activeContract.settlement.note || '---'}</td>
+                            <td className="px-3 py-2.5 font-semibold text-purple-700">{formatDate(activeContract.settlement.date)}</td>
+                            <td className="px-3 py-2.5 text-slate-700">{activeContract.settlement.fileName || '---'}</td>
+                            <td className="px-3 py-2.5 text-slate-600">{activeContract.settlement.note || '---'}</td>
                             {editable && (
                               <td className="px-3 py-2.5 text-center print:hidden">
                                 <div className="inline-flex gap-1">
                                   <button
                                     onClick={() => setSettlementModal({ open: true, data: activeContract.settlement })}
-                                    className="p-1 text-slate-400 hover:text-amber-400"
+                                    className="p-1 text-slate-500 hover:text-amber-600"
                                   >
                                     <Edit size={13} />
                                   </button>
                                   <button
                                     onClick={handleDeleteSettlement}
-                                    className="p-1 text-slate-400 hover:text-red-400"
+                                    className="p-1 text-slate-500 hover:text-red-600"
                                   >
                                     <Trash2 size={13} />
                                   </button>
@@ -2157,7 +2055,7 @@ export default function App() {
                       </table>
                     </div>
                   ) : (
-                    <div className="text-xs text-slate-500 py-4 text-center bg-slate-950/50 rounded-xl border border-slate-800/60">
+                    <div className="text-xs text-slate-400 py-4 text-center bg-slate-50 rounded-xl border border-slate-200">
                       Hợp đồng chưa thực hiện giao hồ sơ quyết toán.
                     </div>
                   )}
@@ -2170,25 +2068,25 @@ export default function App() {
           {view === 'orders' && (
             <div className="flex flex-col h-full max-w-7xl mx-auto space-y-3">
               {/* Filter & Search Bar */}
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 flex flex-col lg:flex-row gap-2.5 justify-between items-stretch lg:items-center">
+              <div className="bg-white border border-slate-200 rounded-2xl p-3 flex flex-col lg:flex-row gap-2.5 justify-between items-stretch lg:items-center shadow-2xs">
                 <div className="flex flex-wrap items-center gap-2 flex-1">
                   <div className="relative flex-1 min-w-[200px] max-w-xs">
-                    <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+                    <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                     <input
                       type="text"
                       value={orderSearchQuery}
                       onChange={(e) => setOrderSearchQuery(e.target.value)}
                       placeholder="Tìm số đơn hàng, số CV, số QĐ..."
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-8 pr-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                      className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-8 pr-3 py-1.5 text-xs text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-none focus:border-blue-500"
                     />
                   </div>
 
                   <div className="flex items-center gap-1.5">
-                    <Filter size={14} className="text-slate-500" />
+                    <Filter size={14} className="text-slate-400" />
                     <select
                       value={orderStageFilter}
                       onChange={(e) => setOrderStageFilter(e.target.value)}
-                      className="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-blue-500"
+                      className="bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-blue-500"
                     >
                       <option value="ALL">Tất cả giai đoạn ({visibleOrders.length})</option>
                       <option value="NEW">⚪ Mới tiếp nhận (CV/ĐH)</option>
@@ -2202,25 +2100,25 @@ export default function App() {
                     </select>
                   </div>
 
-                  <div className="flex items-center gap-1.5 text-xs text-slate-400">
+                  <div className="flex items-center gap-1.5 text-xs text-slate-600">
                     <span>Từ:</span>
                     <input
                       type="date"
                       value={orderDateFrom}
                       onChange={(e) => setOrderDateFrom(e.target.value)}
-                      className="bg-slate-950 border border-slate-800 rounded-xl px-2 py-1 text-xs text-slate-200"
+                      className="bg-slate-50 border border-slate-300 rounded-xl px-2 py-1 text-xs text-slate-800"
                     />
                     <span>Đến:</span>
                     <input
                       type="date"
                       value={orderDateTo}
                       onChange={(e) => setOrderDateTo(e.target.value)}
-                      className="bg-slate-950 border border-slate-800 rounded-xl px-2 py-1 text-xs text-slate-200"
+                      className="bg-slate-50 border border-slate-300 rounded-xl px-2 py-1 text-xs text-slate-800"
                     />
                     {(orderDateFrom || orderDateTo || orderSearchQuery || orderStageFilter !== 'ALL') && (
                       <button
                         onClick={() => { setOrderDateFrom(''); setOrderDateTo(''); setOrderSearchQuery(''); setOrderStageFilter('ALL'); }}
-                        className="text-[11px] text-rose-400 hover:underline px-1"
+                        className="text-[11px] font-medium text-rose-600 hover:underline px-1"
                       >
                         Xóa lọc
                       </button>
@@ -2228,37 +2126,37 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="text-[11px] text-slate-400">
+                <div className="text-[11px] text-slate-500 font-medium">
                   {currentUser?.role === 'ADMIN' ? 'Quyền Quản lý: Xem toàn bộ đơn hàng' : 'Quyền Nhân viên: Chỉ xem đơn hàng do bạn tạo'}
                 </div>
               </div>
 
               {/* Orders Table */}
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden flex-1 flex flex-col min-h-0">
+              <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden flex-1 flex flex-col min-h-0 shadow-2xs">
                 <div className="overflow-y-auto flex-1">
                   <table className="w-full text-[12px] text-left table-fixed">
-                    <thead className="text-[11px] text-slate-400 uppercase bg-slate-950/90 sticky top-0 z-10 border-b border-slate-800">
+                    <thead className="text-[11px] text-slate-600 font-bold uppercase bg-slate-50 sticky top-0 z-10 border-b border-slate-200">
                       <tr>
-                        <th className="px-3 py-2.5 font-medium w-11">STT</th>
+                        <th className="px-3 py-2.5 w-11">STT</th>
                         <th
-                          className="px-3 py-2.5 font-medium w-32 cursor-pointer hover:text-slate-200"
+                          className="px-3 py-2.5 w-32 cursor-pointer hover:text-blue-600"
                           onClick={() => setOrderSortConfig(p => ({ key: 'orderNumber', direction: p.key === 'orderNumber' && p.direction === 'asc' ? 'desc' : 'asc' }))}
                         >
                           <div className="flex items-center gap-1">Số Đơn Hàng <ArrowUpDown size={11} /></div>
                         </th>
                         <th
-                          className="px-3 py-2.5 font-medium w-28 cursor-pointer hover:text-slate-200"
+                          className="px-3 py-2.5 w-28 cursor-pointer hover:text-blue-600"
                           onClick={() => setOrderSortConfig(p => ({ key: 'orderDate', direction: p.key === 'orderDate' && p.direction === 'asc' ? 'desc' : 'asc' }))}
                         >
                           <div className="flex items-center gap-1">Ngày ĐH <ArrowUpDown size={11} /></div>
                         </th>
-                        <th className="px-3 py-2.5 font-medium">Thông tin văn bản & Tiến độ</th>
-                        <th className="px-3 py-2.5 font-medium w-44">Giai đoạn hiện tại</th>
-                        <th className="px-3 py-2.5 font-medium w-28 hidden md:table-cell">Người tạo</th>
-                        <th className="px-3 py-2.5 font-medium text-center w-20">Thao tác</th>
+                        <th className="px-3 py-2.5">Thông tin văn bản & Tiến độ</th>
+                        <th className="px-3 py-2.5 w-44">Giai đoạn hiện tại</th>
+                        <th className="px-3 py-2.5 w-28 hidden md:table-cell">Người tạo</th>
+                        <th className="px-3 py-2.5 text-center w-20">Thao tác</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-800/70">
+                    <tbody className="divide-y divide-slate-100">
                       {filteredOrders.map((order, idx) => {
                         const stage = calculateOrderStage(order);
                         const progressPct = Math.round((stage.step / 7) * 100);
@@ -2266,45 +2164,45 @@ export default function App() {
                           <tr
                             key={order.id}
                             onClick={() => { setActiveOrderId(order.id); setView('order_detail'); }}
-                            className="hover:bg-slate-800/50 transition-colors cursor-pointer"
+                            className="hover:bg-blue-50/40 transition-colors cursor-pointer"
                           >
                             <td className="px-3 py-2.5 text-slate-500">{idx + 1}</td>
-                            <td className="px-3 py-2.5 font-mono font-semibold text-blue-400 truncate" title={order.orderNumber}>
+                            <td className="px-3 py-2.5 font-mono font-bold text-blue-600 truncate" title={order.orderNumber}>
                               {order.orderNumber || '---'}
                             </td>
-                            <td className="px-3 py-2.5 text-slate-300">{formatDate(order.orderDate)}</td>
+                            <td className="px-3 py-2.5 text-slate-700">{formatDate(order.orderDate)}</td>
                             <td className="px-3 py-2.5 pr-3 truncate">
-                              <div className="text-[11px] text-slate-300 truncate">
-                                CV: <span className="font-mono text-slate-200">{order.cvNumber || '---'}</span> • QĐ: <span className="font-mono text-slate-200">{order.decisionNumber || '---'}</span> • Thư mời: <span className="font-mono text-slate-200">{order.invitationNumber || '---'}</span>
+                              <div className="text-[11px] text-slate-600 truncate">
+                                CV: <span className="font-mono font-semibold text-slate-800">{order.cvNumber || '---'}</span> • QĐ: <span className="font-mono font-semibold text-slate-800">{order.decisionNumber || '---'}</span> • Thư mời: <span className="font-mono font-semibold text-slate-800">{order.invitationNumber || '---'}</span>
                               </div>
                               <div className="flex items-center gap-2 mt-1.5">
-                                <div className="flex-1 bg-slate-800 rounded-full h-1.5 overflow-hidden">
+                                <div className="flex-1 bg-slate-200 rounded-full h-1.5 overflow-hidden">
                                   <div className="h-full bg-emerald-500 rounded-full transition-all" style={{ width: `${progressPct}%` }} />
                                 </div>
-                                <span className="text-[10px] text-slate-400 font-mono">{stage.step}/7 mốc</span>
+                                <span className="text-[10px] text-slate-500 font-mono font-semibold">{stage.step}/7 mốc</span>
                               </div>
                             </td>
                             <td className="px-3 py-2.5 truncate">
-                              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium border ${stage.color}`}>
+                              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${stage.color}`}>
                                 <span>{stage.icon}</span>
                                 <span className="truncate">{stage.label}</span>
                               </span>
                             </td>
-                            <td className="px-3 py-2.5 text-[11px] text-slate-400 truncate hidden md:table-cell">
+                            <td className="px-3 py-2.5 text-[11px] text-slate-500 truncate hidden md:table-cell">
                               {order.createdByName || '---'}
                             </td>
                             <td className="px-3 py-2.5 text-center" onClick={(e) => e.stopPropagation()}>
                               <div className="inline-flex items-center gap-1">
                                 <button
                                   onClick={() => openOrderFormModal(order)}
-                                  className="p-1.5 text-slate-400 hover:text-amber-400 bg-slate-950 rounded-lg border border-slate-800"
+                                  className="p-1.5 text-slate-500 hover:text-amber-600 bg-slate-50 rounded-lg border border-slate-200"
                                   title="Chỉnh sửa"
                                 >
                                   <Edit size={13} />
                                 </button>
                                 <button
                                   onClick={() => { setActiveOrderId(order.id); setView('order_detail'); }}
-                                  className="p-1.5 text-slate-400 hover:text-blue-400 bg-slate-950 rounded-lg border border-slate-800"
+                                  className="p-1.5 text-slate-500 hover:text-blue-600 bg-slate-50 rounded-lg border border-slate-200"
                                   title="Xem chi tiết"
                                 >
                                   <Eye size={13} />
@@ -2316,7 +2214,7 @@ export default function App() {
                       })}
                       {filteredOrders.length === 0 && (
                         <tr>
-                          <td colSpan={7} className="text-center py-12 text-slate-500 text-xs">
+                          <td colSpan={7} className="text-center py-12 text-slate-400 text-xs">
                             Chưa có đơn hàng nào hoặc không tìm thấy kết quả phù hợp. Nhấn "+ Thêm đơn hàng" để bắt đầu.
                           </td>
                         </tr>
@@ -2346,7 +2244,7 @@ export default function App() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <button
                     onClick={() => setView('orders')}
-                    className="flex items-center gap-1.5 text-xs text-slate-400 hover:text-slate-200 bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-xl"
+                    className="flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 bg-white border border-slate-200 px-3 py-1.5 rounded-xl shadow-2xs"
                   >
                     <ChevronLeft size={15} /> Quay lại danh sách đơn hàng
                   </button>
@@ -2354,13 +2252,13 @@ export default function App() {
                   <div className="flex items-center gap-2">
                     <button
                       onClick={() => openOrderFormModal(activeOrder)}
-                      className="flex items-center gap-1.5 text-xs text-amber-400 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 px-3 py-1.5 rounded-xl"
+                      className="flex items-center gap-1.5 text-xs font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-3 py-1.5 rounded-xl"
                     >
                       <Edit size={14} /> Chỉnh sửa / Cập nhật tiến độ
                     </button>
                     <button
                       onClick={() => handleDeleteOrder(activeOrder.id)}
-                      className="flex items-center gap-1.5 text-xs text-red-400 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 px-3 py-1.5 rounded-xl"
+                      className="flex items-center gap-1.5 text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-100 border border-red-200 px-3 py-1.5 rounded-xl"
                     >
                       <Trash2 size={14} /> Xóa đơn hàng
                     </button>
@@ -2368,37 +2266,37 @@ export default function App() {
                 </div>
 
                 {/* Order Header Summary */}
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
+                <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 shadow-2xs">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
                     <div>
                       <div className="flex items-center gap-2.5">
-                        <span className="font-mono text-sm font-bold bg-blue-500/15 text-blue-400 border border-blue-500/30 px-2.5 py-0.5 rounded-lg">
+                        <span className="font-mono text-sm font-bold bg-blue-50 text-blue-700 border border-blue-200 px-2.5 py-0.5 rounded-lg">
                           ĐH: {activeOrder.orderNumber || 'Chưa có số'}
                         </span>
-                        <span className={`inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-xs font-medium border ${stage.color}`}>
+                        <span className={`inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-xs font-semibold border ${stage.color}`}>
                           <span>{stage.icon}</span>
                           <span>{stage.label}</span>
                         </span>
                       </div>
-                      <p className="text-xs text-slate-400 mt-2">
-                        Người tạo: <strong className="text-slate-200">{activeOrder.createdByName}</strong> • Thời gian tạo: <span className="text-slate-300">{activeOrder.createdAt}</span> • Cập nhật lần cuối: <span className="text-slate-300">{activeOrder.updatedAt}</span>
+                      <p className="text-xs text-slate-500 mt-2">
+                        Người tạo: <strong className="text-slate-800">{activeOrder.createdByName}</strong> • Thời gian tạo: <span className="text-slate-700">{activeOrder.createdAt}</span> • Cập nhật lần cuối: <span className="text-slate-700">{activeOrder.updatedAt}</span>
                       </p>
                     </div>
                   </div>
 
                   {/* Timeline Milestones */}
                   <div>
-                    <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3 flex items-center gap-1.5">
-                      <Calendar size={14} className="text-blue-400" /> Tiến độ 7 mốc thời gian thực hiện
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-3 flex items-center gap-1.5">
+                      <Calendar size={14} className="text-blue-600" /> Tiến độ 7 mốc thời gian thực hiện
                     </h3>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                       {milestones.map((m, i) => (
-                        <div key={i} className={`p-3 rounded-xl border ${m.done ? 'bg-emerald-950/20 border-emerald-500/30' : 'bg-slate-950/60 border-slate-800/80'}`}>
+                        <div key={i} className={`p-3 rounded-xl border ${m.done ? 'bg-emerald-50/70 border-emerald-200' : 'bg-slate-50 border-slate-200'}`}>
                           <div className="flex items-center justify-between mb-1.5">
-                            <span className={`text-xs font-semibold ${m.done ? 'text-emerald-400' : 'text-slate-400'}`}>{m.title}</span>
-                            {m.done ? <CheckCircle2 size={14} className="text-emerald-400" /> : <Clock size={14} className="text-slate-600" />}
+                            <span className={`text-xs font-bold ${m.done ? 'text-emerald-700' : 'text-slate-500'}`}>{m.title}</span>
+                            {m.done ? <CheckCircle2 size={14} className="text-emerald-600" /> : <Clock size={14} className="text-slate-400" />}
                           </div>
-                          <ul className="space-y-1 text-[11px] text-slate-300">
+                          <ul className="space-y-1 text-[11px] text-slate-700">
                             {m.items.map((it, idx) => <li key={idx}>{it}</li>)}
                           </ul>
                         </div>
@@ -2408,19 +2306,19 @@ export default function App() {
                 </div>
 
                 {/* Order Change History */}
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-                  <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2 mb-3">
-                    <History size={16} className="text-blue-400" />
+                <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs">
+                  <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2 mb-3">
+                    <History size={16} className="text-blue-600" />
                     <span>Lịch sử cập nhật & thay đổi thông tin đơn hàng</span>
                   </h3>
                   <div className="space-y-2 text-xs">
                     {(activeOrder.history || []).map((h) => (
-                      <div key={h.id} className="p-3 rounded-xl bg-slate-950/60 border border-slate-800/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div key={h.id} className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <div>
-                          <span className="font-semibold text-blue-400">{h.userName}</span> — <span className="font-medium text-slate-200">{h.action}</span>
-                          <p className="text-[11px] text-slate-400 mt-1">{h.details}</p>
+                          <span className="font-bold text-blue-700">{h.userName}</span> — <span className="font-semibold text-slate-800">{h.action}</span>
+                          <p className="text-[11px] text-slate-600 mt-1">{h.details}</p>
                         </div>
-                        <span className="text-[11px] text-slate-500 shrink-0">{h.timestamp}</span>
+                        <span className="text-[11px] text-slate-400 shrink-0">{h.timestamp}</span>
                       </div>
                     ))}
                   </div>
@@ -2431,11 +2329,11 @@ export default function App() {
 
           {/* VIEW 4: USER MANAGEMENT & PASSWORD VIEWER (ADMIN ONLY) */}
           {view === 'users' && currentUser?.role === 'ADMIN' && (
-            <div className="max-w-5xl mx-auto bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+            <div className="max-w-5xl mx-auto bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-2xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-sm font-semibold text-slate-100">Danh sách Tài khoản & Phân quyền</h2>
-                  <p className="text-xs text-slate-400">Quản trị viên có thể xem toàn bộ mật khẩu, tạo tài khoản mới và cấp lại mật khẩu cho nhân viên.</p>
+                  <h2 className="text-sm font-bold text-slate-800">Danh sách Tài khoản & Phân quyền</h2>
+                  <p className="text-xs text-slate-500">Quản trị viên có thể xem toàn bộ mật khẩu, tạo tài khoản mới và cấp lại mật khẩu cho nhân viên.</p>
                 </div>
                 <div className="flex items-center gap-2">
                   <button
@@ -2449,7 +2347,7 @@ export default function App() {
                         setVisiblePasswords(next);
                       }
                     }}
-                    className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-medium px-3 py-1.5 rounded-xl"
+                    className="flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 text-xs font-semibold px-3 py-1.5 rounded-xl"
                   >
                     {users.every(u => visiblePasswords[u.id]) ? <EyeOff size={14} /> : <Eye size={14} />}
                     <span>{users.every(u => visiblePasswords[u.id]) ? 'Ẩn tất cả MK' : 'Hiện tất cả MK'}</span>
@@ -2459,7 +2357,7 @@ export default function App() {
                       setModalShowPassword(false);
                       setUserModal({ open: true, data: { username: '', password: '', fullName: '', role: 'STAFF' } });
                     }}
-                    className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium px-3 py-1.5 rounded-xl"
+                    className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold px-3 py-1.5 rounded-xl"
                   >
                     <Plus size={14} /> Thêm nhân viên
                   </button>
@@ -2468,7 +2366,7 @@ export default function App() {
 
               <div className="overflow-x-auto">
                 <table className="w-full text-xs text-left">
-                  <thead className="text-[11px] text-slate-400 uppercase bg-slate-950 border-b border-slate-800">
+                  <thead className="text-[11px] text-slate-600 font-bold uppercase bg-slate-50 border-b border-slate-200">
                     <tr>
                       <th className="px-4 py-2.5">Tên đăng nhập</th>
                       <th className="px-4 py-2.5">Mật khẩu</th>
@@ -2478,36 +2376,36 @@ export default function App() {
                       <th className="px-4 py-2.5 text-center">Thao tác</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800">
+                  <tbody className="divide-y divide-slate-100">
                     {users.map(u => {
                       const assignedCount = contracts.filter(c => c.assignedTo === u.id).length;
                       const isPassVisible = !!visiblePasswords[u.id];
                       return (
-                        <tr key={u.id} className="hover:bg-slate-800/30">
-                          <td className="px-4 py-3 font-mono text-blue-400">{u.username}</td>
+                        <tr key={u.id} className="hover:bg-slate-50">
+                          <td className="px-4 py-3 font-mono font-semibold text-blue-600">{u.username}</td>
                           <td className="px-4 py-3">
-                            <div className="inline-flex items-center gap-2 bg-slate-950 border border-slate-800 px-2.5 py-1 rounded-lg">
-                              <span className="font-mono text-amber-300">
+                            <div className="inline-flex items-center gap-2 bg-slate-50 border border-slate-200 px-2.5 py-1 rounded-lg">
+                              <span className="font-mono font-semibold text-amber-700">
                                 {isPassVisible ? (u.password || '---') : '••••••••'}
                               </span>
                               <button
                                 onClick={() => setVisiblePasswords(prev => ({ ...prev, [u.id]: !prev[u.id] }))}
-                                className="text-slate-400 hover:text-slate-200"
+                                className="text-slate-400 hover:text-slate-700"
                                 title={isPassVisible ? 'Ẩn mật khẩu' : 'Xem mật khẩu'}
                               >
                                 {isPassVisible ? <EyeOff size={13} /> : <Eye size={13} />}
                               </button>
                             </div>
                           </td>
-                          <td className="px-4 py-3 font-medium text-slate-200">{u.fullName}</td>
+                          <td className="px-4 py-3 font-semibold text-slate-800">{u.fullName}</td>
                           <td className="px-4 py-3">
-                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-medium border ${
-                              u.role === 'ADMIN' ? 'bg-purple-500/15 text-purple-400 border-purple-500/30' : 'bg-slate-800 text-slate-300 border-slate-700'
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                              u.role === 'ADMIN' ? 'bg-purple-50 text-purple-700 border-purple-200' : 'bg-slate-100 text-slate-700 border-slate-200'
                             }`}>
                               {u.role === 'ADMIN' ? 'Quản trị viên (Admin)' : 'Nhân viên'}
                             </span>
                           </td>
-                          <td className="px-4 py-3 text-slate-300">{assignedCount} hợp đồng</td>
+                          <td className="px-4 py-3 text-slate-600">{assignedCount} hợp đồng</td>
                           <td className="px-4 py-3 text-center">
                             <div className="inline-flex items-center gap-1.5">
                               <button
@@ -2518,7 +2416,7 @@ export default function App() {
                                   newPassword: '',
                                   confirmPassword: ''
                                 })}
-                                className="p-1.5 text-slate-400 hover:text-amber-400 bg-slate-950 rounded-lg border border-slate-800"
+                                className="p-1.5 text-slate-500 hover:text-amber-600 bg-slate-50 rounded-lg border border-slate-200"
                                 title="Đổi mật khẩu tài khoản này"
                               >
                                 <KeyRound size={13} />
@@ -2528,7 +2426,7 @@ export default function App() {
                                   setModalShowPassword(false);
                                   setUserModal({ open: true, data: { ...u } });
                                 }}
-                                className="p-1.5 text-slate-400 hover:text-blue-400 bg-slate-950 rounded-lg border border-slate-800"
+                                className="p-1.5 text-slate-500 hover:text-blue-600 bg-slate-50 rounded-lg border border-slate-200"
                                 title="Sửa thông tin"
                               >
                                 <Edit size={13} />
@@ -2539,7 +2437,7 @@ export default function App() {
                                     setUsers(prev => prev.filter(item => item.id !== u.id));
                                     showToast('Đã xóa tài khoản!', 'info');
                                   }}
-                                  className="p-1.5 text-slate-400 hover:text-red-400 bg-slate-950 rounded-lg border border-slate-800"
+                                  className="p-1.5 text-slate-500 hover:text-red-600 bg-slate-50 rounded-lg border border-slate-200"
                                   title="Xóa tài khoản"
                                 >
                                   <Trash2 size={13} />
@@ -2560,19 +2458,19 @@ export default function App() {
           {view === 'tasks' && !activeTask && (
             <div className="max-w-7xl mx-auto space-y-3">
               {/* Filter & Search Bar */}
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 flex flex-col lg:flex-row gap-2.5 justify-between items-stretch lg:items-center">
+              <div className="bg-white border border-slate-200 rounded-2xl p-3 flex flex-col lg:flex-row gap-2.5 justify-between items-stretch lg:items-center shadow-2xs">
                 <div className="flex flex-wrap items-center gap-2 flex-1">
                   {currentUser?.role === 'ADMIN' && (
-                    <div className="flex bg-slate-950 p-1 rounded-xl border border-slate-800">
+                    <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200">
                       <button
                         onClick={() => setTaskTab('ALL')}
-                        className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors ${taskTab === 'ALL' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-slate-200'}`}
+                        className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors ${taskTab === 'ALL' ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'}`}
                       >
                         Tất cả việc đã giao
                       </button>
                       <button
                         onClick={() => setTaskTab('MY_TASKS')}
-                        className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors ${taskTab === 'MY_TASKS' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-slate-200'}`}
+                        className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors ${taskTab === 'MY_TASKS' ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'}`}
                       >
                         Công việc được giao cho tôi
                       </button>
@@ -2580,22 +2478,22 @@ export default function App() {
                   )}
 
                   <div className="relative flex-1 min-w-[200px] max-w-xs">
-                    <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+                    <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                     <input
                       type="text"
                       value={taskSearchQuery}
                       onChange={(e) => setTaskSearchQuery(e.target.value)}
                       placeholder="Tìm tiêu đề, nội dung, nhân viên..."
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-8 pr-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                      className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-8 pr-3 py-1.5 text-xs text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-none focus:border-blue-500"
                     />
                   </div>
 
                   <div className="flex items-center gap-1.5">
-                    <Filter size={14} className="text-slate-500" />
+                    <Filter size={14} className="text-slate-400" />
                     <select
                       value={taskStatusFilter}
                       onChange={(e) => setTaskStatusFilter(e.target.value)}
-                      className="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-blue-500"
+                      className="bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-blue-500"
                     >
                       <option value="ALL">Tất cả trạng thái ({taskStats.ALL})</option>
                       <option value="NEW">🆕 Mới giao / Đã nhận ({taskStats.NEW})</option>
@@ -2610,10 +2508,10 @@ export default function App() {
               </div>
 
               {/* Tasks Table */}
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
+              <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs text-left">
-                    <thead className="text-[11px] text-slate-400 uppercase bg-slate-950 border-b border-slate-800">
+                    <thead className="text-[11px] text-slate-600 font-bold uppercase bg-slate-50 border-b border-slate-200">
                       <tr>
                         <th className="px-4 py-3 w-12">STT</th>
                         <th className="px-4 py-3">Tiêu đề công việc</th>
@@ -2624,7 +2522,7 @@ export default function App() {
                         <th className="px-4 py-3 text-center w-20">Chi tiết</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-800/70">
+                    <tbody className="divide-y divide-slate-100">
                       {filteredTasks.map((task, idx) => {
                         const overallKey = getEffectiveTaskStatus(task);
                         const meta = TASK_STATUS_META[overallKey] || TASK_STATUS_META.NEW;
@@ -2637,27 +2535,27 @@ export default function App() {
                           <tr
                             key={task.id}
                             onClick={() => setActiveTaskId(task.id)}
-                            className="hover:bg-slate-800/50 transition-colors cursor-pointer"
+                            className="hover:bg-blue-50/40 transition-colors cursor-pointer"
                           >
                             <td className="px-4 py-3 text-slate-500">{idx + 1}</td>
                             <td className="px-4 py-3">
-                              <div className="font-semibold text-slate-100">{task.title}</div>
+                              <div className="font-bold text-slate-800">{task.title}</div>
                               <div className="text-[11px] text-slate-500 truncate max-w-md mt-0.5">{task.description}</div>
                             </td>
-                            <td className="px-4 py-3 text-slate-300">
+                            <td className="px-4 py-3 text-slate-700 font-medium">
                               {activeSubs.map(s => s.assigneeName).join(', ') || '---'}
                             </td>
                             <td className="px-4 py-3">
-                              <div className="text-[11px] text-slate-400">Từ: {formatDate(task.startDate)}</div>
-                              <div className={`font-medium ${isOverdue ? 'text-red-400' : 'text-slate-200'}`}>
+                              <div className="text-[11px] text-slate-500">Từ: {formatDate(task.startDate)}</div>
+                              <div className={`font-semibold ${isOverdue ? 'text-red-600' : 'text-slate-800'}`}>
                                 Hạn: {formatDate(task.dueDate)}
                               </div>
                             </td>
-                            <td className="px-4 py-3 text-emerald-400 font-medium">
+                            <td className="px-4 py-3 text-emerald-600 font-semibold">
                               {latestCompletedDate ? formatDate(latestCompletedDate) : '---'}
                             </td>
                             <td className="px-4 py-3">
-                              <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium border ${meta.color}`}>
+                              <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${meta.color}`}>
                                 <span>{meta.icon}</span>
                                 <span>{meta.label}</span>
                               </span>
@@ -2665,7 +2563,7 @@ export default function App() {
                             <td className="px-4 py-3 text-center" onClick={(e) => e.stopPropagation()}>
                               <button
                                 onClick={() => setActiveTaskId(task.id)}
-                                className="p-1.5 text-slate-400 hover:text-blue-400 bg-slate-950 rounded-lg border border-slate-800"
+                                className="p-1.5 text-slate-500 hover:text-blue-600 bg-slate-50 rounded-lg border border-slate-200"
                                 title="Mở chi tiết & xử lý"
                               >
                                 <Eye size={14} />
@@ -2676,7 +2574,7 @@ export default function App() {
                       })}
                       {filteredTasks.length === 0 && (
                         <tr>
-                          <td colSpan={7} className="text-center py-12 text-slate-500 text-xs">
+                          <td colSpan={7} className="text-center py-12 text-slate-400 text-xs">
                             Chưa có công việc nào phù hợp. {currentUser?.role === 'ADMIN' ? 'Nhấn "+ Giao việc" ở góc trên bên phải để giao việc mới.' : ''}
                           </td>
                         </tr>
@@ -2699,7 +2597,7 @@ export default function App() {
                 <div className="flex items-center justify-between">
                   <button
                     onClick={() => setActiveTaskId(null)}
-                    className="flex items-center gap-1.5 text-xs text-slate-400 hover:text-slate-200 bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-xl"
+                    className="flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 bg-white border border-slate-200 px-3 py-1.5 rounded-xl shadow-2xs"
                   >
                     <ChevronLeft size={15} /> Quay lại danh sách giao việc
                   </button>
@@ -2716,7 +2614,7 @@ export default function App() {
                           showToast('Đã xóa công việc!', 'info');
                         }
                       })}
-                      className="flex items-center gap-1.5 text-xs text-red-400 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 px-3 py-1.5 rounded-xl"
+                      className="flex items-center gap-1.5 text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-100 border border-red-200 px-3 py-1.5 rounded-xl"
                     >
                       <Trash2 size={14} /> Xóa công việc
                     </button>
@@ -2724,28 +2622,28 @@ export default function App() {
                 </div>
 
                 {/* Thông tin chung công việc */}
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 shadow-2xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
                     <div>
-                      <span className={`inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-xs font-medium border ${overallMeta.color}`}>
+                      <span className={`inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-xs font-semibold border ${overallMeta.color}`}>
                         <span>{overallMeta.icon}</span>
                         <span>Trạng thái tổng thể: {overallMeta.label}</span>
                       </span>
-                      <h2 className="text-lg font-bold text-slate-100 mt-2">{activeTask.title}</h2>
+                      <h2 className="text-lg font-bold text-slate-900 mt-2">{activeTask.title}</h2>
                     </div>
-                    <div className="text-xs text-slate-400 text-right">
-                      <div>Người giao: <strong className="text-slate-200">{activeTask.createdByName}</strong></div>
-                      <div className="mt-1">Thời hạn: <strong className="text-amber-400">{formatDate(activeTask.startDate)} → {formatDate(activeTask.dueDate)}</strong></div>
+                    <div className="text-xs text-slate-500 text-right">
+                      <div>Người giao: <strong className="text-slate-800">{activeTask.createdByName}</strong></div>
+                      <div className="mt-1">Thời hạn: <strong className="text-amber-700">{formatDate(activeTask.startDate)} → {formatDate(activeTask.dueDate)}</strong></div>
                     </div>
                   </div>
-                  <div className="text-xs text-slate-300 bg-slate-950/60 p-3.5 rounded-xl border border-slate-800 leading-relaxed whitespace-pre-line">
+                  <div className="text-xs text-slate-700 bg-slate-50 p-3.5 rounded-xl border border-slate-200 leading-relaxed whitespace-pre-line">
                     {activeTask.description || 'Không có mô tả chi tiết.'}
                   </div>
                 </div>
 
                 {/* Danh sách nhiệm vụ cá nhân theo từng nhân viên */}
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
-                  <h3 className="text-sm font-semibold text-slate-100">Phân công thực hiện & Kết quả từng nhân viên</h3>
+                <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 shadow-2xs">
+                  <h3 className="text-sm font-bold text-slate-800">Phân công thực hiện & Kết quả từng nhân viên</h3>
                   <div className="space-y-3">
                     {(activeTask.subtasks || []).map(st => {
                       const effKey = getEffectiveSubtaskStatus(st, activeTask.dueDate);
@@ -2754,18 +2652,18 @@ export default function App() {
                       const isTransferred = st.status === 'TRANSFERRED';
 
                       return (
-                        <div key={st.id} className={`p-4 rounded-xl border ${isTransferred ? 'bg-slate-950/40 border-slate-800/60 opacity-70' : 'bg-slate-950 border-slate-800'}`}>
+                        <div key={st.id} className={`p-4 rounded-xl border ${isTransferred ? 'bg-slate-50 border-slate-200 opacity-70' : 'bg-slate-50/60 border-slate-200'}`}>
                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                             <div>
                               <div className="flex items-center gap-2">
-                                <span className="font-semibold text-sm text-slate-100">{st.assigneeName}</span>
-                                <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium border ${stMeta.color}`}>
+                                <span className="font-bold text-sm text-slate-900">{st.assigneeName}</span>
+                                <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${stMeta.color}`}>
                                   <span>{stMeta.icon}</span>
                                   <span>{stMeta.label}</span>
                                 </span>
                               </div>
                               <div className="text-[11px] text-slate-500 mt-1">
-                                Ngày hoàn thành: <strong className="text-emerald-400">{st.completedDate ? formatDate(st.completedDate) : 'Chưa hoàn thành'}</strong> • Cập nhật lần cuối: {st.updatedAt}
+                                Ngày hoàn thành: <strong className="text-emerald-700">{st.completedDate ? formatDate(st.completedDate) : 'Chưa hoàn thành'}</strong> • Cập nhật lần cuối: {st.updatedAt}
                               </div>
                             </div>
 
@@ -2775,7 +2673,7 @@ export default function App() {
                                 {st.status === 'NEW' && (
                                   <button
                                     onClick={() => handleAcceptSubtask(activeTask.id, st.id)}
-                                    className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium"
+                                    className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold"
                                   >
                                     Nhận việc
                                   </button>
@@ -2786,7 +2684,7 @@ export default function App() {
                                     taskId: activeTask.id,
                                     subtask: { ...st, completedDate: st.completedDate || getToday() }
                                   })}
-                                  className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium"
+                                  className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold"
                                 >
                                   <Send size={13} /> Cập nhật / Gửi kết quả
                                 </button>
@@ -2806,7 +2704,7 @@ export default function App() {
                                         action: 'APPROVED',
                                         note: ''
                                       })}
-                                      className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium"
+                                      className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
                                     >
                                       <Check size={13} /> Duyệt
                                     </button>
@@ -2818,7 +2716,7 @@ export default function App() {
                                         action: 'REVISION_REQUESTED',
                                         note: ''
                                       })}
-                                      className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-orange-600/20 hover:bg-orange-600/30 text-orange-400 border border-orange-500/30 text-xs font-medium"
+                                      className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 text-xs font-semibold"
                                     >
                                       <RotateCcw size={13} /> Yêu cầu làm lại
                                     </button>
@@ -2830,7 +2728,7 @@ export default function App() {
                                         toUserId: '',
                                         reason: ''
                                       })}
-                                      className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-medium"
+                                      className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-semibold"
                                     >
                                       <RefreshCw size={13} /> Chuyển giao
                                     </button>
@@ -2842,22 +2740,22 @@ export default function App() {
 
                           {/* Hiển thị kết quả báo cáo & đính kèm */}
                           {(st.resultNote || st.fileName || st.reviewNote || isTransferred) && (
-                            <div className="mt-3 pt-2.5 border-t border-slate-800/80 space-y-1.5 text-xs">
+                            <div className="mt-3 pt-2.5 border-t border-slate-200 space-y-1.5 text-xs">
                               {st.resultNote && (
-                                <div className="text-slate-300"><strong className="text-slate-400">Báo cáo kết quả:</strong> {st.resultNote}</div>
+                                <div className="text-slate-700"><strong className="text-slate-500">Báo cáo kết quả:</strong> {st.resultNote}</div>
                               )}
                               {st.fileName && (
-                                <div className="text-blue-400 flex items-center gap-1.5">
+                                <div className="text-blue-600 font-medium flex items-center gap-1.5">
                                   <Paperclip size={13} /> <span>Tài liệu đính kèm: {st.fileName}</span>
                                 </div>
                               )}
                               {st.reviewNote && (
-                                <div className={st.status === 'APPROVED' ? 'text-emerald-400' : 'text-orange-400'}>
+                                <div className={st.status === 'APPROVED' ? 'text-emerald-700 font-medium' : 'text-orange-700 font-medium'}>
                                   <strong>Phản hồi của quản lý:</strong> {st.reviewNote}
                                 </div>
                               )}
                               {isTransferred && (
-                                <div className="text-slate-400 italic">
+                                <div className="text-slate-500 italic">
                                   Đã chuyển giao cho <strong>{st.transferredToName}</strong> {st.transferReason ? `— Lý do: ${st.transferReason}` : ''}
                                 </div>
                               )}
@@ -2870,18 +2768,18 @@ export default function App() {
                 </div>
 
                 {/* Lịch sử xử lý & Chuyển giao */}
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-                  <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2 mb-3">
-                    <History size={16} className="text-blue-400" />
+                <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs">
+                  <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2 mb-3">
+                    <History size={16} className="text-blue-600" />
                     <span>Lịch sử xử lý & Chuyển giao</span>
                   </h3>
                   <div className="space-y-2 text-xs">
                     {(activeTask.history || []).map(h => (
-                      <div key={h.id} className="flex items-start justify-between gap-3 p-2.5 rounded-xl bg-slate-950/60 border border-slate-800/60">
+                      <div key={h.id} className="flex items-start justify-between gap-3 p-2.5 rounded-xl bg-slate-50 border border-slate-200">
                         <div>
-                          <span className="font-semibold text-blue-400">{h.actor}</span>: <span className="text-slate-300">{h.action}</span>
+                          <span className="font-bold text-blue-700">{h.actor}</span>: <span className="text-slate-700">{h.action}</span>
                         </div>
-                        <span className="text-[11px] text-slate-500 shrink-0">{h.at}</span>
+                        <span className="text-[11px] text-slate-400 shrink-0">{h.at}</span>
                       </div>
                     ))}
                   </div>
@@ -2894,11 +2792,11 @@ export default function App() {
 
       {/* MODAL 5: GIAO VIỆC MỚI (CHO PHÉP CHỌN MỘT HOẶC NHIỀU NHÂN VIÊN) */}
       {taskModal.open && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl">
-            <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-100">Giao việc mới cho nhân viên</h3>
-              <button onClick={() => setTaskModal({ open: false, data: null })} className="text-slate-400 hover:text-slate-200"><X size={18} /></button>
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl">
+            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+              <h3 className="text-sm font-bold text-slate-800">Giao việc mới cho nhân viên</h3>
+              <button onClick={() => setTaskModal({ open: false, data: null })} className="text-slate-400 hover:text-slate-700"><X size={18} /></button>
             </div>
             <form
               onSubmit={(e) => {
@@ -2908,62 +2806,62 @@ export default function App() {
               className="p-5 space-y-3 text-xs max-h-[85vh] overflow-y-auto"
             >
               <div>
-                <label className="block text-slate-400 mb-1">Tiêu đề công việc *</label>
+                <label className="block text-slate-700 font-semibold mb-1">Tiêu đề công việc *</label>
                 <input
                   required
                   type="text"
                   placeholder="VD: Hoàn thiện hồ sơ thanh toán đợt 1 hợp đồng vật tư"
                   value={taskModal.data.title}
                   onChange={e => setTaskModal({ ...taskModal, data: { ...taskModal.data, title: e.target.value } })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-slate-400 mb-1">Nội dung yêu cầu chi tiết *</label>
+                <label className="block text-slate-700 font-semibold mb-1">Nội dung yêu cầu chi tiết *</label>
                 <textarea
                   required
                   rows="3"
                   placeholder="Nhập nội dung công việc, yêu cầu chất lượng, đầu mục cần bàn giao..."
                   value={taskModal.data.description}
                   onChange={e => setTaskModal({ ...taskModal, data: { ...taskModal.data, description: e.target.value } })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-400 mb-1">Ngày bắt đầu *</label>
+                  <label className="block text-slate-700 font-semibold mb-1">Ngày bắt đầu *</label>
                   <input
                     required
                     type="date"
                     value={taskModal.data.startDate}
                     onChange={e => setTaskModal({ ...taskModal, data: { ...taskModal.data, startDate: e.target.value } })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-400 mb-1">Hạn hoàn thành *</label>
+                  <label className="block text-slate-700 font-semibold mb-1">Hạn hoàn thành *</label>
                   <input
                     required
                     type="date"
                     value={taskModal.data.dueDate}
                     onChange={e => setTaskModal({ ...taskModal, data: { ...taskModal.data, dueDate: e.target.value } })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-slate-400 mb-1.5">Chọn một hoặc nhiều nhân viên thực hiện *</label>
-                <div className="max-h-40 overflow-y-auto bg-slate-950 border border-slate-800 rounded-xl p-2 space-y-1.5">
+                <label className="block text-slate-700 font-semibold mb-1.5">Chọn một hoặc nhiều nhân viên thực hiện *</label>
+                <div className="max-h-40 overflow-y-auto bg-slate-50 border border-slate-300 rounded-xl p-2 space-y-1.5">
                   {users.map(u => {
                     const checked = taskModal.data.assigneeIds.includes(u.id);
                     return (
                       <label
                         key={u.id}
                         className={`flex items-center justify-between p-2 rounded-lg cursor-pointer transition-colors ${
-                          checked ? 'bg-blue-600/20 border border-blue-500/40' : 'hover:bg-slate-900 border border-transparent'
+                          checked ? 'bg-blue-50 border border-blue-300' : 'hover:bg-white border border-transparent'
                         }`}
                       >
                         <div className="flex items-center gap-2">
@@ -2976,9 +2874,9 @@ export default function App() {
                                 : [...taskModal.data.assigneeIds, u.id];
                               setTaskModal({ ...taskModal, data: { ...taskModal.data, assigneeIds: nextIds } });
                             }}
-                            className="rounded border-slate-700 text-blue-600 focus:ring-0"
+                            className="rounded border-slate-300 text-blue-600 focus:ring-0"
                           />
-                          <span className="text-slate-200 font-medium">{u.fullName}</span>
+                          <span className="text-slate-800 font-semibold">{u.fullName}</span>
                         </div>
                         <span className="text-[10px] text-slate-500 font-mono">{u.username} ({u.role})</span>
                       </label>
@@ -2987,11 +2885,11 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
-                <button type="button" onClick={() => setTaskModal({ open: false, data: null })} className="px-4 py-2 rounded-xl bg-slate-800 text-slate-300">
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+                <button type="button" onClick={() => setTaskModal({ open: false, data: null })} className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium">
                   Hủy
                 </button>
-                <button type="submit" className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-medium">
+                <button type="submit" className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">
                   Giao việc & Gửi thông báo
                 </button>
               </div>
@@ -3002,15 +2900,15 @@ export default function App() {
 
       {/* MODAL 6: NHÂN VIÊN CẬP NHẬT TIẾN ĐỘ & GỬI KẾT QUẢ */}
       {subtaskUpdateModal.open && subtaskUpdateModal.subtask && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl">
-            <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-100">Cập nhật & Gửi kết quả công việc</h3>
-              <button onClick={() => setSubtaskUpdateModal({ open: false, taskId: null, subtask: null })} className="text-slate-400 hover:text-slate-200"><X size={18} /></button>
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl">
+            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+              <h3 className="text-sm font-bold text-slate-800">Cập nhật & Gửi kết quả công việc</h3>
+              <button onClick={() => setSubtaskUpdateModal({ open: false, taskId: null, subtask: null })} className="text-slate-400 hover:text-slate-700"><X size={18} /></button>
             </div>
             <div className="p-5 space-y-3 text-xs">
               <div>
-                <label className="block text-slate-400 mb-1">Ngày hoàn thành *</label>
+                <label className="block text-slate-700 font-semibold mb-1">Ngày hoàn thành *</label>
                 <input
                   type="date"
                   value={subtaskUpdateModal.subtask.completedDate || ''}
@@ -3018,12 +2916,12 @@ export default function App() {
                     ...subtaskUpdateModal,
                     subtask: { ...subtaskUpdateModal.subtask, completedDate: e.target.value }
                   })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-slate-400 mb-1">Nội dung báo cáo / Kết quả thực hiện *</label>
+                <label className="block text-slate-700 font-semibold mb-1">Nội dung báo cáo / Kết quả thực hiện *</label>
                 <textarea
                   rows="3"
                   placeholder="Mô tả kết quả công việc đã thực hiện..."
@@ -3032,12 +2930,12 @@ export default function App() {
                     ...subtaskUpdateModal,
                     subtask: { ...subtaskUpdateModal.subtask, resultNote: e.target.value }
                   })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-slate-400 mb-1">Đính kèm tài liệu kết quả</label>
+                <label className="block text-slate-700 font-semibold mb-1">Đính kèm tài liệu kết quả</label>
                 <input
                   type="file"
                   onChange={e => {
@@ -3049,25 +2947,25 @@ export default function App() {
                       });
                     }
                   }}
-                  className="w-full text-[11px] text-slate-400 file:mr-2 file:py-1.5 file:px-2.5 file:rounded-lg file:border-0 file:bg-slate-800 file:text-slate-200"
+                  className="w-full text-[11px] text-slate-600 file:mr-2 file:py-1.5 file:px-2.5 file:rounded-lg file:border-0 file:bg-slate-200 file:text-slate-800 file:font-medium"
                 />
                 {subtaskUpdateModal.subtask.fileName && (
-                  <div className="text-[11px] text-blue-400 mt-1">Đã chọn: {subtaskUpdateModal.subtask.fileName}</div>
+                  <div className="text-[11px] text-blue-600 font-medium mt-1">Đã chọn: {subtaskUpdateModal.subtask.fileName}</div>
                 )}
               </div>
 
-              <div className="flex flex-wrap justify-end gap-2 pt-3 border-t border-slate-800">
+              <div className="flex flex-wrap justify-end gap-2 pt-3 border-t border-slate-200">
                 <button
                   type="button"
                   onClick={() => handleSaveSubtaskProgress(subtaskUpdateModal.taskId, subtaskUpdateModal.subtask, false)}
-                  className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium"
+                  className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold"
                 >
                   Lưu cập nhật
                 </button>
                 <button
                   type="button"
                   onClick={() => handleSaveSubtaskProgress(subtaskUpdateModal.taskId, subtaskUpdateModal.subtask, true)}
-                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-medium"
+                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
                 >
                   Gửi kết quả hoàn thành (Chờ duyệt)
                 </button>
@@ -3079,16 +2977,16 @@ export default function App() {
 
       {/* MODAL 7: QUẢN LÝ DUYỆT / YÊU CẦU LÀM LẠI */}
       {reviewModal.open && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-5 space-y-3 text-xs shadow-2xl">
-            <h3 className="text-sm font-bold text-slate-100">
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md p-5 space-y-3 text-xs shadow-2xl">
+            <h3 className="text-sm font-bold text-slate-900">
               {reviewModal.action === 'APPROVED' ? 'Phê duyệt hoàn thành công việc' : 'Yêu cầu nhân viên làm lại'}
             </h3>
-            <p className="text-slate-400">
-              Nhân viên: <strong className="text-slate-200">{reviewModal.subtask?.assigneeName}</strong>
+            <p className="text-slate-600">
+              Nhân viên: <strong className="text-slate-900">{reviewModal.subtask?.assigneeName}</strong>
             </p>
             <div>
-              <label className="block text-slate-400 mb-1">
+              <label className="block text-slate-700 font-semibold mb-1">
                 {reviewModal.action === 'APPROVED' ? 'Nhận xét phê duyệt (tùy chọn)' : 'Lý do / Nội dung yêu cầu chỉnh sửa *'}
               </label>
               <textarea
@@ -3096,16 +2994,16 @@ export default function App() {
                 value={reviewModal.note}
                 onChange={e => setReviewModal({ ...reviewModal, note: e.target.value })}
                 placeholder={reviewModal.action === 'APPROVED' ? 'VD: Hồ sơ đạt yêu cầu, đồng ý duyệt.' : 'Nhập nội dung cần bổ sung / sửa lại...'}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
               />
             </div>
             <div className="flex justify-end gap-2 pt-2">
-              <button onClick={() => setReviewModal({ open: false, taskId: null, subtask: null, action: 'APPROVED', note: '' })} className="px-4 py-2 rounded-xl bg-slate-800 text-slate-300">
+              <button onClick={() => setReviewModal({ open: false, taskId: null, subtask: null, action: 'APPROVED', note: '' })} className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium">
                 Hủy
               </button>
               <button
                 onClick={handleReviewSubtask}
-                className={`px-4 py-2 rounded-xl text-white font-medium ${reviewModal.action === 'APPROVED' ? 'bg-emerald-600 hover:bg-emerald-500' : 'bg-orange-600 hover:bg-orange-500'}`}
+                className={`px-4 py-2 rounded-xl text-white font-semibold ${reviewModal.action === 'APPROVED' ? 'bg-emerald-600 hover:bg-emerald-500' : 'bg-orange-600 hover:bg-orange-500'}`}
               >
                 {reviewModal.action === 'APPROVED' ? 'Xác nhận Duyệt' : 'Gửi yêu cầu làm lại'}
               </button>
@@ -3116,18 +3014,18 @@ export default function App() {
 
       {/* MODAL 8: CHUYỂN GIAO CÔNG VIỆC */}
       {transferModal.open && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-5 space-y-3 text-xs shadow-2xl">
-            <h3 className="text-sm font-bold text-slate-100">Chuyển giao công việc cho nhân viên khác</h3>
-            <p className="text-slate-400">
-              Đang chuyển phần việc của: <strong className="text-slate-200">{transferModal.subtask?.assigneeName}</strong>
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md p-5 space-y-3 text-xs shadow-2xl">
+            <h3 className="text-sm font-bold text-slate-900">Chuyển giao công việc cho nhân viên khác</h3>
+            <p className="text-slate-600">
+              Đang chuyển phần việc của: <strong className="text-slate-900">{transferModal.subtask?.assigneeName}</strong>
             </p>
             <div>
-              <label className="block text-slate-400 mb-1">Chọn nhân viên nhận chuyển giao *</label>
+              <label className="block text-slate-700 font-semibold mb-1">Chọn nhân viên nhận chuyển giao *</label>
               <select
                 value={transferModal.toUserId}
                 onChange={e => setTransferModal({ ...transferModal, toUserId: e.target.value })}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100"
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900"
               >
                 <option value="">-- Chọn nhân viên --</option>
                 {users.filter(u => u.id !== transferModal.subtask?.assigneeId).map(u => (
@@ -3136,20 +3034,20 @@ export default function App() {
               </select>
             </div>
             <div>
-              <label className="block text-slate-400 mb-1">Lý do chuyển giao</label>
+              <label className="block text-slate-700 font-semibold mb-1">Lý do chuyển giao</label>
               <input
                 type="text"
                 value={transferModal.reason}
                 onChange={e => setTransferModal({ ...transferModal, reason: e.target.value })}
                 placeholder="VD: Điều chuyển nhân sự phụ trách..."
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100"
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900"
               />
             </div>
             <div className="flex justify-end gap-2 pt-2">
-              <button onClick={() => setTransferModal({ open: false, taskId: null, subtask: null, toUserId: '', reason: '' })} className="px-4 py-2 rounded-xl bg-slate-800 text-slate-300">
+              <button onClick={() => setTransferModal({ open: false, taskId: null, subtask: null, toUserId: '', reason: '' })} className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium">
                 Hủy
               </button>
-              <button onClick={handleTransferSubtask} className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-medium">
+              <button onClick={handleTransferSubtask} className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold">
                 Xác nhận chuyển giao
               </button>
             </div>
@@ -3159,13 +3057,13 @@ export default function App() {
 
       {/* MODAL 1: THÊM / SỬA HỢP ĐỒNG */}
       {contractModal.open && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl">
-            <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-100">
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl">
+            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+              <h3 className="text-sm font-bold text-slate-800">
                 {contractModal.data?.id ? 'Chỉnh sửa Hợp đồng' : 'Thêm Hợp đồng Mới'}
               </h3>
-              <button onClick={() => setContractModal({ open: false, data: null })} className="text-slate-400 hover:text-slate-200">
+              <button onClick={() => setContractModal({ open: false, data: null })} className="text-slate-400 hover:text-slate-700">
                 <X size={18} />
               </button>
             </div>
@@ -3177,66 +3075,66 @@ export default function App() {
               className="p-5 space-y-3 text-xs max-h-[85vh] overflow-y-auto"
             >
               <div>
-                <label className="block text-slate-400 mb-1">Số hợp đồng *</label>
+                <label className="block text-slate-700 font-semibold mb-1">Số hợp đồng *</label>
                 <input
                   required
                   type="text"
                   placeholder="VD: 125/2026/HĐMB-VT"
                   value={contractModal.data.code}
                   onChange={e => setContractModal({ ...contractModal, data: { ...contractModal.data, code: e.target.value } })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-slate-400 mb-1">Tên hợp đồng *</label>
+                <label className="block text-slate-700 font-semibold mb-1">Tên hợp đồng *</label>
                 <input
                   required
                   type="text"
                   placeholder="VD: Mua sắm vật tư cơ điện quý IV"
                   value={contractModal.data.name}
                   onChange={e => setContractModal({ ...contractModal, data: { ...contractModal.data, name: e.target.value } })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-slate-400 mb-1">Đối tác *</label>
+                <label className="block text-slate-700 font-semibold mb-1">Đối tác *</label>
                 <input
                   required
                   type="text"
                   placeholder="Tên công ty / nhà cung cấp"
                   value={contractModal.data.partner}
                   onChange={e => setContractModal({ ...contractModal, data: { ...contractModal.data, partner: e.target.value } })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-400 mb-1">Ngày ký *</label>
+                  <label className="block text-slate-700 font-semibold mb-1">Ngày ký *</label>
                   <input
                     required
                     type="date"
                     value={contractModal.data.signedAt}
                     onChange={e => setContractModal({ ...contractModal, data: { ...contractModal.data, signedAt: e.target.value } })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-400 mb-1">Ngày hết hạn *</label>
+                  <label className="block text-slate-700 font-semibold mb-1">Ngày hết hạn *</label>
                   <input
                     required
                     type="date"
                     value={contractModal.data.expiresAt}
                     onChange={e => setContractModal({ ...contractModal, data: { ...contractModal.data, expiresAt: e.target.value } })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-slate-400 mb-1">Tổng giá trị (chưa VAT) (VNĐ) *</label>
+                <label className="block text-slate-700 font-semibold mb-1">Tổng giá trị (chưa VAT) (VNĐ) *</label>
                 <input
                   required
                   type="number"
@@ -3244,13 +3142,13 @@ export default function App() {
                   placeholder="0"
                   value={contractModal.data.totalValue}
                   onChange={e => setContractModal({ ...contractModal, data: { ...contractModal.data, totalValue: e.target.value } })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 font-mono focus:border-blue-500 focus:outline-none"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-400 mb-1">Giao việc cho nhân viên</label>
+                  <label className="block text-slate-700 font-semibold mb-1">Giao việc cho nhân viên</label>
                   <select
                     value={contractModal.data.assignedTo || ''}
                     onChange={e => {
@@ -3264,7 +3162,7 @@ export default function App() {
                         }
                       });
                     }}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
                   >
                     <option value="">-- Chưa giao việc --</option>
                     {users.map(u => (
@@ -3273,7 +3171,7 @@ export default function App() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-slate-400 mb-1">File hợp đồng (PDF/Word)</label>
+                  <label className="block text-slate-700 font-semibold mb-1">File hợp đồng (PDF/Word)</label>
                   <input
                     type="file"
                     accept=".pdf,.doc,.docx"
@@ -3281,32 +3179,32 @@ export default function App() {
                       const file = e.target.files?.[0];
                       if (file) setContractModal({ ...contractModal, data: { ...contractModal.data, fileName: file.name } });
                     }}
-                    className="w-full text-[11px] text-slate-400 file:mr-2 file:py-1.5 file:px-2.5 file:rounded-lg file:border-0 file:bg-slate-800 file:text-slate-200 hover:file:bg-slate-700"
+                    className="w-full text-[11px] text-slate-600 file:mr-2 file:py-1.5 file:px-2.5 file:rounded-lg file:border-0 file:bg-slate-200 file:text-slate-800 hover:file:bg-slate-300"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-slate-400 mb-1">Ghi chú</label>
+                <label className="block text-slate-700 font-semibold mb-1">Ghi chú</label>
                 <textarea
                   rows="2"
                   value={contractModal.data.note}
                   onChange={e => setContractModal({ ...contractModal, data: { ...contractModal.data, note: e.target.value } })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
                 />
               </div>
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
                 <button
                   type="button"
                   onClick={() => setContractModal({ open: false, data: null })}
-                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300"
+                  className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium"
                 >
                   Hủy
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-medium"
+                  className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold"
                 >
                   Lưu hợp đồng
                 </button>
@@ -3318,13 +3216,13 @@ export default function App() {
 
       {/* MODAL 2: THÊM / SỬA ĐỢT NHẬP VẬT TƯ (CÓ NÚT MAX) */}
       {importModal.open && activeContract && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl">
-            <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-100">
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl">
+            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+              <h3 className="text-sm font-bold text-slate-800">
                 {importModal.data?.id ? 'Sửa Đợt nhập vật tư' : 'Thêm Đợt nhập vật tư'}
               </h3>
-              <button onClick={() => setImportModal({ open: false, data: null })} className="text-slate-400 hover:text-slate-200">
+              <button onClick={() => setImportModal({ open: false, data: null })} className="text-slate-400 hover:text-slate-700">
                 <X size={18} />
               </button>
             </div>
@@ -3337,30 +3235,30 @@ export default function App() {
             >
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-400 mb-1">Ngày nhập *</label>
+                  <label className="block text-slate-700 font-semibold mb-1">Ngày nhập *</label>
                   <input
                     required
                     type="date"
                     value={importModal.data.date}
                     onChange={e => setImportModal({ ...importModal, data: { ...importModal.data, date: e.target.value } })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-400 mb-1">Số hóa đơn *</label>
+                  <label className="block text-slate-700 font-semibold mb-1">Số hóa đơn *</label>
                   <input
                     required
                     type="text"
                     placeholder="VD: HD00123"
                     value={importModal.data.invoiceNum}
                     onChange={e => setImportModal({ ...importModal, data: { ...importModal.data, invoiceNum: e.target.value } })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-slate-400 mb-1">Giá trị nhập (VNĐ) *</label>
+                <label className="block text-slate-700 font-semibold mb-1">Giá trị nhập (VNĐ) *</label>
                 <div className="relative flex items-center">
                   <input
                     required
@@ -3369,12 +3267,12 @@ export default function App() {
                     placeholder="0"
                     value={importModal.data.value}
                     onChange={e => setImportModal({ ...importModal, data: { ...importModal.data, value: e.target.value } })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-3 pr-16 py-2 text-slate-100 font-mono focus:border-blue-500 focus:outline-none"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-3 pr-16 py-2 text-slate-900 font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={() => setImportModal({ ...importModal, data: { ...importModal.data, value: activeContract.totalValue } })}
-                    className="absolute right-1.5 px-2.5 py-1 bg-blue-600/20 hover:bg-blue-600/30 text-blue-400 border border-blue-500/30 rounded-lg text-[10px] font-bold tracking-wider transition-colors"
+                    className="absolute right-1.5 px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg text-[10px] font-bold tracking-wider transition-colors"
                     title="Điền toàn bộ giá trị hợp đồng"
                   >
                     MAX
@@ -3383,36 +3281,36 @@ export default function App() {
               </div>
 
               <div>
-                <label className="block text-slate-400 mb-1">File đính kèm (Hóa đơn / Biên bản)</label>
+                <label className="block text-slate-700 font-semibold mb-1">File đính kèm (Hóa đơn / Biên bản)</label>
                 <input
                   type="file"
                   onChange={e => {
                     const file = e.target.files?.[0];
                     if (file) setImportModal({ ...importModal, data: { ...importModal.data, fileName: file.name } });
                   }}
-                  className="w-full text-[11px] text-slate-400 file:mr-2 file:py-1.5 file:px-2.5 file:rounded-lg file:border-0 file:bg-slate-800 file:text-slate-200"
+                  className="w-full text-[11px] text-slate-600 file:mr-2 file:py-1.5 file:px-2.5 file:rounded-lg file:border-0 file:bg-slate-200 file:text-slate-800"
                 />
               </div>
 
               <div>
-                <label className="block text-slate-400 mb-1">Ghi chú</label>
+                <label className="block text-slate-700 font-semibold mb-1">Ghi chú</label>
                 <textarea
                   rows="2"
                   value={importModal.data.note}
                   onChange={e => setImportModal({ ...importModal, data: { ...importModal.data, note: e.target.value } })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
                 />
               </div>
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
                 <button
                   type="button"
                   onClick={() => setImportModal({ open: false, data: null })}
-                  className="px-4 py-2 rounded-xl bg-slate-800 text-slate-300"
+                  className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-medium"
                 >
                   Hủy
                 </button>
-                <button type="submit" className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-medium">
+                <button type="submit" className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold">
                   Lưu đợt nhập
                 </button>
               </div>
@@ -3423,11 +3321,11 @@ export default function App() {
 
       {/* MODAL 3: GIAO HỒ SƠ QUYẾT TOÁN */}
       {settlementModal.open && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl">
-            <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-100">Giao hồ sơ quyết toán</h3>
-              <button onClick={() => setSettlementModal({ open: false, data: null })} className="text-slate-400 hover:text-slate-200">
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl">
+            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+              <h3 className="text-sm font-bold text-slate-800">Giao hồ sơ quyết toán</h3>
+              <button onClick={() => setSettlementModal({ open: false, data: null })} className="text-slate-400 hover:text-slate-700">
                 <X size={18} />
               </button>
             </div>
@@ -3439,47 +3337,47 @@ export default function App() {
               className="p-5 space-y-3 text-xs"
             >
               <div>
-                <label className="block text-slate-400 mb-1">Ngày giao hồ sơ *</label>
+                <label className="block text-slate-700 font-semibold mb-1">Ngày giao hồ sơ *</label>
                 <input
                   required
                   type="date"
                   value={settlementModal.data.date}
                   onChange={e => setSettlementModal({ ...settlementModal, data: { ...settlementModal.data, date: e.target.value } })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 focus:border-purple-500 focus:outline-none"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-purple-500 focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-slate-400 mb-1">File đính kèm (Biên bản quyết toán)</label>
+                <label className="block text-slate-700 font-semibold mb-1">File đính kèm (Biên bản quyết toán)</label>
                 <input
                   type="file"
                   onChange={e => {
                     const file = e.target.files?.[0];
                     if (file) setSettlementModal({ ...settlementModal, data: { ...settlementModal.data, fileName: file.name } });
                   }}
-                  className="w-full text-[11px] text-slate-400 file:mr-2 file:py-1.5 file:px-2.5 file:rounded-lg file:border-0 file:bg-slate-800 file:text-slate-200"
+                  className="w-full text-[11px] text-slate-600 file:mr-2 file:py-1.5 file:px-2.5 file:rounded-lg file:border-0 file:bg-slate-200 file:text-slate-800"
                 />
               </div>
 
               <div>
-                <label className="block text-slate-400 mb-1">Ghi chú</label>
+                <label className="block text-slate-700 font-semibold mb-1">Ghi chú</label>
                 <textarea
                   rows="2"
                   value={settlementModal.data.note}
                   onChange={e => setSettlementModal({ ...settlementModal, data: { ...settlementModal.data, note: e.target.value } })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 focus:border-purple-500 focus:outline-none"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-purple-500 focus:outline-none"
                 />
               </div>
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
                 <button
                   type="button"
                   onClick={() => setSettlementModal({ open: false, data: null })}
-                  className="px-4 py-2 rounded-xl bg-slate-800 text-slate-300"
+                  className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-medium"
                 >
                   Hủy
                 </button>
-                <button type="submit" className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-medium">
+                <button type="submit" className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-semibold">
                   Xác nhận quyết toán
                 </button>
               </div>
@@ -3490,13 +3388,13 @@ export default function App() {
 
       {/* MODAL 4: THÊM / SỬA TÀI KHOẢN */}
       {userModal.open && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl">
-            <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-100">
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl">
+            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+              <h3 className="text-sm font-bold text-slate-800">
                 {userModal.data?.id ? 'Cập nhật Tài khoản' : 'Tạo Tài khoản mới'}
               </h3>
-              <button onClick={() => setUserModal({ open: false, data: null })} className="text-slate-400 hover:text-slate-200">
+              <button onClick={() => setUserModal({ open: false, data: null })} className="text-slate-400 hover:text-slate-700">
                 <X size={18} />
               </button>
             </div>
@@ -3508,18 +3406,18 @@ export default function App() {
               className="p-5 space-y-3 text-xs"
             >
               <div>
-                <label className="block text-slate-400 mb-1">Tên đăng nhập *</label>
+                <label className="block text-slate-700 font-semibold mb-1">Tên đăng nhập *</label>
                 <input
                   required
                   type="text"
                   placeholder="VD: nhanvien2"
                   value={userModal.data.username}
                   onChange={e => setUserModal({ ...userModal, data: { ...userModal.data, username: e.target.value } })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 font-mono focus:border-blue-500 focus:outline-none"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
                 />
               </div>
               <div>
-                <label className="block text-slate-400 mb-1">Mật khẩu *</label>
+                <label className="block text-slate-700 font-semibold mb-1">Mật khẩu *</label>
                 <div className="relative">
                   <input
                     required
@@ -3527,12 +3425,12 @@ export default function App() {
                     placeholder="Nhập mật khẩu đăng nhập"
                     value={userModal.data.password || ''}
                     onChange={e => setUserModal({ ...userModal, data: { ...userModal.data, password: e.target.value } })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-3 pr-9 py-2 text-slate-100 font-mono focus:border-blue-500 focus:outline-none"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-3 pr-9 py-2 text-slate-900 font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={() => setModalShowPassword(!modalShowPassword)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
                     title={modalShowPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
                   >
                     {modalShowPassword ? <EyeOff size={15} /> : <Eye size={15} />}
@@ -3540,32 +3438,32 @@ export default function App() {
                 </div>
               </div>
               <div>
-                <label className="block text-slate-400 mb-1">Họ và tên *</label>
+                <label className="block text-slate-700 font-semibold mb-1">Họ và tên *</label>
                 <input
                   required
                   type="text"
                   placeholder="VD: Trần Thị B (Phòng Vật tư)"
                   value={userModal.data.fullName}
                   onChange={e => setUserModal({ ...userModal, data: { ...userModal.data, fullName: e.target.value } })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
                 />
               </div>
               <div>
-                <label className="block text-slate-400 mb-1">Vai trò phân quyền</label>
+                <label className="block text-slate-700 font-semibold mb-1">Vai trò phân quyền</label>
                 <select
                   value={userModal.data.role}
                   onChange={e => setUserModal({ ...userModal, data: { ...userModal.data, role: e.target.value } })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
                 >
                   <option value="STAFF">Nhân viên (Chỉ sửa HĐ được giao / tự tạo)</option>
                   <option value="ADMIN">Quản trị viên (Toàn quyền)</option>
                 </select>
               </div>
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
-                <button type="button" onClick={() => setUserModal({ open: false, data: null })} className="px-4 py-2 rounded-xl bg-slate-800 text-slate-300">
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+                <button type="button" onClick={() => setUserModal({ open: false, data: null })} className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-medium">
                   Hủy
                 </button>
-                <button type="submit" className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-medium">
+                <button type="submit" className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold">
                   Lưu tài khoản
                 </button>
               </div>
@@ -3580,72 +3478,72 @@ export default function App() {
         const isAdminResettingOther = currentUser?.role === 'ADMIN' && !isSelfChange;
 
         return (
-          <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl">
-              <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
-                  <KeyRound size={15} className="text-amber-400" />
+          <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl">
+              <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+                <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+                  <KeyRound size={15} className="text-amber-500" />
                   <span>{isAdminResettingOther ? 'Đổi mật khẩu nhân viên' : 'Đổi mật khẩu cá nhân'}</span>
                 </h3>
                 <button
                   onClick={() => setPasswordModal({ open: false, targetUser: null, oldPassword: '', newPassword: '', confirmPassword: '' })}
-                  className="text-slate-400 hover:text-slate-200"
+                  className="text-slate-400 hover:text-slate-700"
                 >
                   <X size={18} />
                 </button>
               </div>
               <form onSubmit={handleChangePassword} className="p-5 space-y-3 text-xs">
-                <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-300">
-                  Tài khoản: <strong className="text-blue-400 font-mono">{passwordModal.targetUser.username}</strong> ({passwordModal.targetUser.fullName})
+                <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-700">
+                  Tài khoản: <strong className="text-blue-700 font-mono">{passwordModal.targetUser.username}</strong> ({passwordModal.targetUser.fullName})
                 </div>
 
                 {!isAdminResettingOther && (
                   <div>
-                    <label className="block text-slate-400 mb-1">Mật khẩu hiện tại *</label>
+                    <label className="block text-slate-700 font-semibold mb-1">Mật khẩu hiện tại *</label>
                     <input
                       required
                       type="password"
                       placeholder="Nhập mật khẩu hiện tại"
                       value={passwordModal.oldPassword}
                       onChange={e => setPasswordModal({ ...passwordModal, oldPassword: e.target.value })}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 font-mono focus:border-amber-500 focus:outline-none"
+                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:bg-white focus:border-amber-500 focus:outline-none"
                     />
                   </div>
                 )}
 
                 <div>
-                  <label className="block text-slate-400 mb-1">Mật khẩu mới *</label>
+                  <label className="block text-slate-700 font-semibold mb-1">Mật khẩu mới *</label>
                   <input
                     required
                     type="password"
                     placeholder="Nhập mật khẩu mới (tối thiểu 3 ký tự)"
                     value={passwordModal.newPassword}
                     onChange={e => setPasswordModal({ ...passwordModal, newPassword: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 font-mono focus:border-amber-500 focus:outline-none"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:bg-white focus:border-amber-500 focus:outline-none"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-slate-400 mb-1">Xác nhận mật khẩu mới *</label>
+                  <label className="block text-slate-700 font-semibold mb-1">Xác nhận mật khẩu mới *</label>
                   <input
                     required
                     type="password"
                     placeholder="Nhập lại mật khẩu mới"
                     value={passwordModal.confirmPassword}
                     onChange={e => setPasswordModal({ ...passwordModal, confirmPassword: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 font-mono focus:border-amber-500 focus:outline-none"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:bg-white focus:border-amber-500 focus:outline-none"
                   />
                 </div>
 
-                <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
+                <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
                   <button
                     type="button"
                     onClick={() => setPasswordModal({ open: false, targetUser: null, oldPassword: '', newPassword: '', confirmPassword: '' })}
-                    className="px-4 py-2 rounded-xl bg-slate-800 text-slate-300"
+                    className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-medium"
                   >
                     Hủy
                   </button>
-                  <button type="submit" className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-medium">
+                  <button type="submit" className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold">
                     Xác nhận đổi mật khẩu
                   </button>
                 </div>
@@ -3657,13 +3555,13 @@ export default function App() {
 
       {/* MODAL ĐƠN HÀNG: THÊM / SỬA ĐƠN HÀNG (15 TRƯỜNG + KIỂM SOÁT TRÙNG LẶP & TRÌNH TỰ NGÀY) */}
       {orderModal.open && orderModal.data && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-3xl overflow-hidden shadow-2xl">
-            <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-100">
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-3xl overflow-hidden shadow-2xl">
+            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+              <h3 className="text-sm font-bold text-slate-800">
                 {orderModal.data?.id ? 'Chỉnh sửa & Cập nhật Tiến độ Đơn hàng' : 'Thêm Đơn hàng Mới'}
               </h3>
-              <button onClick={() => setOrderModal({ open: false, data: null, errors: {} })} className="text-slate-400 hover:text-slate-200">
+              <button onClick={() => setOrderModal({ open: false, data: null, errors: {} })} className="text-slate-400 hover:text-slate-700">
                 <X size={18} />
               </button>
             </div>
@@ -3677,215 +3575,215 @@ export default function App() {
               {/* Nhóm 1: Công văn & Đơn hàng */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-slate-400 mb-1">1. Số CV</label>
+                  <label className="block text-slate-700 font-semibold mb-1">1. Số CV</label>
                   <input
                     type="text"
                     placeholder="Nhập số CV"
                     value={orderModal.data.cvNumber}
                     onChange={e => updateOrderField('cvNumber', e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 font-mono focus:border-blue-500 focus:outline-none"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-400 mb-1">2. Ngày CV</label>
+                  <label className="block text-slate-700 font-semibold mb-1">2. Ngày CV</label>
                   <input
                     type="date"
                     value={orderModal.data.cvDate}
                     onChange={e => updateOrderField('cvDate', e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-400 mb-1">3. Ngày hết hạn giao hàng</label>
+                  <label className="block text-slate-700 font-semibold mb-1">3. Ngày hết hạn giao hàng</label>
                   <input
                     type="date"
                     value={orderModal.data.deliveryDate}
                     onChange={e => updateOrderField('deliveryDate', e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-400 mb-1">4. Số đơn hàng *</label>
+                  <label className="block text-slate-700 font-semibold mb-1">4. Số đơn hàng *</label>
                   <input
                     required
                     type="text"
                     placeholder="VD: ĐH-2026-001"
                     value={orderModal.data.orderNumber}
                     onChange={e => updateOrderField('orderNumber', e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 font-mono focus:border-blue-500 focus:outline-none"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-400 mb-1">5. Ngày đơn hàng *</label>
+                  <label className="block text-slate-700 font-semibold mb-1">5. Ngày đơn hàng *</label>
                   <input
                     required
                     type="date"
                     value={orderModal.data.orderDate}
                     onChange={e => updateOrderField('orderDate', e.target.value)}
-                    className={`w-full bg-slate-950 border rounded-xl px-3 py-2 text-slate-100 focus:outline-none ${orderModal.errors.orderDate ? 'border-red-500' : 'border-slate-800 focus:border-blue-500'}`}
+                    className={`w-full bg-slate-50 border rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:outline-none ${orderModal.errors.orderDate ? 'border-red-500' : 'border-slate-300 focus:border-blue-500'}`}
                   />
-                  {orderModal.errors.orderDate && <p className="text-[11px] text-red-400 mt-1">{orderModal.errors.orderDate}</p>}
+                  {orderModal.errors.orderDate && <p className="text-[11px] text-red-600 mt-1">{orderModal.errors.orderDate}</p>}
                 </div>
               </div>
 
               {/* Nhóm 2: TMTK (Thư mời tham khảo) & Dự toán */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-800/70">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-200">
                 <div>
-                  <label className="block text-slate-400 mb-1">6a. Ngày TMTK (Thư mời tham khảo)</label>
+                  <label className="block text-slate-700 font-semibold mb-1">6a. Ngày TMTK (Thư mời tham khảo)</label>
                   <input
                     type="date"
                     value={orderModal.data.tmtkDate}
                     onChange={e => updateOrderField('tmtkDate', e.target.value)}
-                    className={`w-full bg-slate-950 border rounded-xl px-3 py-2 text-slate-100 focus:outline-none ${orderModal.errors.tmtkDate ? 'border-red-500' : 'border-slate-800 focus:border-blue-500'}`}
+                    className={`w-full bg-slate-50 border rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:outline-none ${orderModal.errors.tmtkDate ? 'border-red-500' : 'border-slate-300 focus:border-blue-500'}`}
                   />
-                  {orderModal.errors.tmtkDate && <p className="text-[11px] text-red-400 mt-1">{orderModal.errors.tmtkDate}</p>}
+                  {orderModal.errors.tmtkDate && <p className="text-[11px] text-red-600 mt-1">{orderModal.errors.tmtkDate}</p>}
                 </div>
                 <div>
-                  <label className="block text-slate-400 mb-1">6b. Ngày hết hạn TMTK</label>
+                  <label className="block text-slate-700 font-semibold mb-1">6b. Ngày hết hạn TMTK</label>
                   <input
                     type="date"
                     value={orderModal.data.tmtkExpiryDate}
                     onChange={e => updateOrderField('tmtkExpiryDate', e.target.value)}
-                    className={`w-full bg-slate-950 border rounded-xl px-3 py-2 text-slate-100 focus:outline-none ${orderModal.errors.tmtkExpiryDate ? 'border-red-500' : 'border-slate-800 focus:border-blue-500'}`}
+                    className={`w-full bg-slate-50 border rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:outline-none ${orderModal.errors.tmtkExpiryDate ? 'border-red-500' : 'border-slate-300 focus:border-blue-500'}`}
                   />
-                  {orderModal.errors.tmtkExpiryDate && <p className="text-[11px] text-red-400 mt-1">{orderModal.errors.tmtkExpiryDate}</p>}
+                  {orderModal.errors.tmtkExpiryDate && <p className="text-[11px] text-red-600 mt-1">{orderModal.errors.tmtkExpiryDate}</p>}
                 </div>
                 <div>
-                  <label className="block text-slate-400 mb-1">7. Ngày Dự toán</label>
+                  <label className="block text-slate-700 font-semibold mb-1">7. Ngày Dự toán</label>
                   <input
                     type="date"
                     value={orderModal.data.estimateDate}
                     onChange={e => updateOrderField('estimateDate', e.target.value)}
-                    className={`w-full bg-slate-950 border rounded-xl px-3 py-2 text-slate-100 focus:outline-none ${orderModal.errors.estimateDate ? 'border-red-500' : 'border-slate-800 focus:border-blue-500'}`}
+                    className={`w-full bg-slate-50 border rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:outline-none ${orderModal.errors.estimateDate ? 'border-red-500' : 'border-slate-300 focus:border-blue-500'}`}
                   />
-                  {orderModal.errors.estimateDate && <p className="text-[11px] text-red-400 mt-1">{orderModal.errors.estimateDate}</p>}
+                  {orderModal.errors.estimateDate && <p className="text-[11px] text-red-600 mt-1">{orderModal.errors.estimateDate}</p>}
                 </div>
               </div>
 
               {/* Nhóm 3: Quyết định & Thư mời (Kiểm soát trùng lặp UNIQUE) */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-800/70">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200">
                 <div>
-                  <label className="block text-slate-400 mb-1">Số Quyết định (Không trùng lặp)</label>
+                  <label className="block text-slate-700 font-semibold mb-1">Số Quyết định (Không trùng lặp)</label>
                   <input
                     type="text"
                     placeholder="Nhập số Quyết định"
                     value={orderModal.data.decisionNumber}
                     onChange={e => updateOrderField('decisionNumber', e.target.value)}
-                    className={`w-full bg-slate-950 border rounded-xl px-3 py-2 text-slate-100 font-mono focus:outline-none ${orderModal.errors.decisionNumber ? 'border-red-500' : 'border-slate-800 focus:border-blue-500'}`}
+                    className={`w-full bg-slate-50 border rounded-xl px-3 py-2 text-slate-900 font-mono focus:bg-white focus:outline-none ${orderModal.errors.decisionNumber ? 'border-red-500' : 'border-slate-300 focus:border-blue-500'}`}
                   />
-                  {orderModal.errors.decisionNumber && <p className="text-[11px] text-red-400 mt-1">{orderModal.errors.decisionNumber}</p>}
+                  {orderModal.errors.decisionNumber && <p className="text-[11px] text-red-600 mt-1">{orderModal.errors.decisionNumber}</p>}
                 </div>
                 <div>
-                  <label className="block text-slate-400 mb-1">8. Ngày Quyết định</label>
+                  <label className="block text-slate-700 font-semibold mb-1">8. Ngày Quyết định</label>
                   <input
                     type="date"
                     value={orderModal.data.decisionDate}
                     onChange={e => updateOrderField('decisionDate', e.target.value)}
-                    className={`w-full bg-slate-950 border rounded-xl px-3 py-2 text-slate-100 focus:outline-none ${orderModal.errors.decisionDate ? 'border-red-500' : 'border-slate-800 focus:border-blue-500'}`}
+                    className={`w-full bg-slate-50 border rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:outline-none ${orderModal.errors.decisionDate ? 'border-red-500' : 'border-slate-300 focus:border-blue-500'}`}
                   />
-                  {orderModal.errors.decisionDate && <p className="text-[11px] text-red-400 mt-1">{orderModal.errors.decisionDate}</p>}
+                  {orderModal.errors.decisionDate && <p className="text-[11px] text-red-600 mt-1">{orderModal.errors.decisionDate}</p>}
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-slate-400 mb-1">9. Số Thư mời (Không trùng lặp)</label>
+                  <label className="block text-slate-700 font-semibold mb-1">9. Số Thư mời (Không trùng lặp)</label>
                   <input
                     type="text"
                     placeholder="Nhập số Thư mời"
                     value={orderModal.data.invitationNumber}
                     onChange={e => updateOrderField('invitationNumber', e.target.value)}
-                    className={`w-full bg-slate-950 border rounded-xl px-3 py-2 text-slate-100 font-mono focus:outline-none ${orderModal.errors.invitationNumber ? 'border-red-500' : 'border-slate-800 focus:border-blue-500'}`}
+                    className={`w-full bg-slate-50 border rounded-xl px-3 py-2 text-slate-900 font-mono focus:bg-white focus:outline-none ${orderModal.errors.invitationNumber ? 'border-red-500' : 'border-slate-300 focus:border-blue-500'}`}
                   />
-                  {orderModal.errors.invitationNumber && <p className="text-[11px] text-red-400 mt-1">{orderModal.errors.invitationNumber}</p>}
+                  {orderModal.errors.invitationNumber && <p className="text-[11px] text-red-600 mt-1">{orderModal.errors.invitationNumber}</p>}
                 </div>
                 <div>
-                  <label className="block text-slate-400 mb-1">10. Ngày Thư mời</label>
+                  <label className="block text-slate-700 font-semibold mb-1">10. Ngày Thư mời</label>
                   <input
                     type="date"
                     value={orderModal.data.invitationDate}
                     onChange={e => updateOrderField('invitationDate', e.target.value)}
-                    className={`w-full bg-slate-950 border rounded-xl px-3 py-2 text-slate-100 focus:outline-none ${orderModal.errors.invitationDate ? 'border-red-500' : 'border-slate-800 focus:border-blue-500'}`}
+                    className={`w-full bg-slate-50 border rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:outline-none ${orderModal.errors.invitationDate ? 'border-red-500' : 'border-slate-300 focus:border-blue-500'}`}
                   />
-                  {orderModal.errors.invitationDate && <p className="text-[11px] text-red-400 mt-1">{orderModal.errors.invitationDate}</p>}
+                  {orderModal.errors.invitationDate && <p className="text-[11px] text-red-600 mt-1">{orderModal.errors.invitationDate}</p>}
                 </div>
                 <div>
-                  <label className="block text-slate-400 mb-1">11. Ngày mở</label>
+                  <label className="block text-slate-700 font-semibold mb-1">11. Ngày mở</label>
                   <input
                     type="date"
                     value={orderModal.data.openingDate}
                     onChange={e => updateOrderField('openingDate', e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
                   />
                 </div>
               </div>
 
               {/* Nhóm 4: QĐ LC NCC & Hợp đồng */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-800/70">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200">
                 <div>
-                  <label className="block text-slate-400 mb-1">12. Số QĐ LC NCC</label>
+                  <label className="block text-slate-700 font-semibold mb-1">12. Số QĐ LC NCC</label>
                   <input
                     type="text"
                     placeholder="Số QĐ lựa chọn nhà cung cấp"
                     value={orderModal.data.supplierDecisionNumber}
                     onChange={e => updateOrderField('supplierDecisionNumber', e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 font-mono focus:border-blue-500 focus:outline-none"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-400 mb-1">13. Ngày QĐ LC NCC</label>
+                  <label className="block text-slate-700 font-semibold mb-1">13. Ngày QĐ LC NCC</label>
                   <input
                     type="date"
                     value={orderModal.data.supplierDecisionDate}
                     onChange={e => updateOrderField('supplierDecisionDate', e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-400 mb-1">14. Ngày Hợp đồng</label>
+                  <label className="block text-slate-700 font-semibold mb-1">14. Ngày Hợp đồng</label>
                   <input
                     type="date"
                     value={orderModal.data.contractDate}
                     onChange={e => updateOrderField('contractDate', e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-400 mb-1">15. Số Hợp đồng</label>
+                  <label className="block text-slate-700 font-semibold mb-1">15. Số Hợp đồng</label>
                   <input
                     type="text"
                     placeholder="Nhập số hợp đồng"
                     value={orderModal.data.contractNumber}
                     onChange={e => updateOrderField('contractNumber', e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 font-mono focus:border-blue-500 focus:outline-none"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
                   />
                 </div>
               </div>
 
               {Object.keys(orderModal.errors).length > 0 && (
-                <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-[11px]">
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-600 text-[11px] font-medium">
                   Vui lòng sửa các lỗi cảnh báo màu đỏ phía trên trước khi lưu đơn hàng.
                 </div>
               )}
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
                 <button
                   type="button"
                   onClick={() => setOrderModal({ open: false, data: null, errors: {} })}
-                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300"
+                  className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium"
                 >
                   Hủy
                 </button>
                 <button
                   type="submit"
                   disabled={Object.keys(orderModal.errors).length > 0}
-                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-medium"
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold"
                 >
                   Lưu đơn hàng
                 </button>
@@ -3897,20 +3795,20 @@ export default function App() {
 
       {/* CONFIRM DIALOG */}
       {confirmDialog && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-sm p-5 space-y-4 shadow-2xl">
-            <h3 className="text-sm font-bold text-slate-100">{confirmDialog.title}</h3>
-            <p className="text-xs text-slate-400 leading-relaxed">{confirmDialog.message}</p>
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-sm p-5 space-y-4 shadow-2xl">
+            <h3 className="text-sm font-bold text-slate-900">{confirmDialog.title}</h3>
+            <p className="text-xs text-slate-600 leading-relaxed">{confirmDialog.message}</p>
             <div className="flex justify-end gap-2">
               <button
                 onClick={() => setConfirmDialog(null)}
-                className="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs text-slate-300"
+                className="px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs text-slate-700 font-medium"
               >
                 Hủy
               </button>
               <button
                 onClick={confirmDialog.onConfirm}
-                className="px-3.5 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-xs text-white font-medium"
+                className="px-3.5 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-xs text-white font-semibold"
               >
                 Xác nhận xóa
               </button>
@@ -3921,8 +3819,8 @@ export default function App() {
 
       {/* TOAST NOTIFICATION */}
       {toast && (
-        <div className="fixed bottom-4 right-4 z-50 flex items-center gap-2 bg-slate-900 border border-slate-700 text-slate-100 px-4 py-2.5 rounded-xl shadow-2xl text-xs animate-bounce">
-          <span className={`w-2 h-2 rounded-full ${toast.type === 'error' ? 'bg-red-500' : toast.type === 'info' ? 'bg-blue-400' : 'bg-emerald-400'}`} />
+        <div className="fixed bottom-4 right-4 z-50 flex items-center gap-2 bg-white border border-slate-200 text-slate-800 font-medium px-4 py-2.5 rounded-xl shadow-xl text-xs animate-bounce">
+          <span className={`w-2.5 h-2.5 rounded-full ${toast.type === 'error' ? 'bg-red-500' : toast.type === 'info' ? 'bg-blue-500' : 'bg-emerald-500'}`} />
           <span>{toast.message}</span>
         </div>
       )}
