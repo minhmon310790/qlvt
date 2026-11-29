@@ -26,7 +26,7 @@ const fetchCloudStore = async (storeKey) => {
       {
         headers: {
           apikey: SUPABASE_CFG.key,
-          Authorization: `Bearer ${SUPABASE_CFG.key}`
+          Accept: 'application/json'
         }
       }
     );
@@ -48,7 +48,6 @@ const pushCloudStore = async (storeKey, value) => {
       method: 'POST',
       headers: {
         apikey: SUPABASE_CFG.key,
-        Authorization: `Bearer ${SUPABASE_CFG.key}`,
         'Content-Type': 'application/json',
         Prefer: 'resolution=merge-duplicates,return=minimal'
       },
