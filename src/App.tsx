@@ -12,7 +12,7 @@ import {
 // --- SUPABASE CLOUD SYNC ENGINE ---
 const getSupabaseConfig = () => {
   const url = 'https://kuhnxhqgvaitrmdlsace.supabase.co';
-  const key = 'sb_publishable_eAuxv5L1LV08nwHHiNwMjw_xcFUQ1A5';
+  const key = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imt1aG54aHFndmFpdHJtZGxzYWNlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM3MzU0NzksImV4cCI6MjA5OTMxMTQ3OX0.6G6-mplkMyO1KntIbuLozIdPPKF-tkFISjLMC3S7jCI';
   return { url, key, enabled: true };
 };
 
@@ -26,6 +26,7 @@ const fetchCloudStore = async (storeKey) => {
       {
         headers: {
           apikey: SUPABASE_CFG.key,
+          Authorization: `Bearer ${SUPABASE_CFG.key}`,
           Accept: 'application/json'
         }
       }
@@ -48,6 +49,7 @@ const pushCloudStore = async (storeKey, value) => {
       method: 'POST',
       headers: {
         apikey: SUPABASE_CFG.key,
+        Authorization: `Bearer ${SUPABASE_CFG.key}`,
         'Content-Type': 'application/json',
         Prefer: 'resolution=merge-duplicates,return=minimal'
       },
