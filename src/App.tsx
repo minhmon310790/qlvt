@@ -6,7 +6,7 @@ import {
   ChevronLeft, FileDigit, ArrowDownToLine, 
   X, ShieldAlert, Printer, Filter, ArrowUpDown, FolderCheck,
   ShoppingBag, History, Calendar, ClipboardList, Bell, Send, Check, RotateCcw, RefreshCw, Paperclip,
-  LogOut, Sparkles, Lock, UserCheck, Cloud, CloudOff, Download, Upload
+  LogOut, Sparkles, Lock, UserCheck, Cloud, CloudOff, Download, Upload, ExternalLink, HardDrive
 } from 'lucide-react';
 
 // --- SUPABASE CLOUD SYNC ENGINE ---
@@ -61,8 +61,34 @@ const pushCloudStore = async (storeKey, value) => {
   }
 };
 
+// --- GOOGLE DRIVE BACKUP ENGINE (VIA APPS SCRIPT WEB APP) ---
+const pushGoogleDriveBackup = async (webhookUrl, fileName, payloadObj) => {
+  const cleanUrl = (webhookUrl || '').trim();
+  if (!cleanUrl) return { ok: false, reason: 'Chưa cấu hình URL Google Apps Script' };
+  try {
+    await fetch(cleanUrl, {
+      method: 'POST',
+      mode: 'no-cors',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        fileName,
+        content: JSON.stringify(payloadObj, null, 2)
+      })
+    });
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, reason: e?.message || 'Lỗi kết nối Google Drive' };
+  }
+};
+
 // --- UTILITIES ---
 const getToday = () => new Date().toISOString().split('T')[0];
+
+const normalizeDriveUrl = (url) => {
+  const clean = (url || '').trim();
+  if (!clean) return '';
+  return /^https?:\/\//i.test(clean) ? clean : `https://${clean}`;
+};
 
 const CaoSonLogo = ({ className = "w-8 h-8" }) => (
   <svg viewBox="0 0 200 200" className={`${className} shrink-0 select-none`} xmlns="http://www.w3.org/2000/svg">
@@ -631,6 +657,14 @@ export default function App() {
   // Backup State & Ref (Chỉ dành cho ADMIN)
   const backupFileInputRef = useRef(null);
   const [backupModal, setBackupModal] = useState({ open: false, snapshots: [], loading: false });
+  const [driveWebhookUrl, setDriveWebhookUrl] = useState(() => {
+    try {
+      return localStorage.getItem('smart_vattu_gdrive_webhook_v1') || '';
+    } catch (e) {
+      return '';
+    }
+  });
+  const [drivePushing, setDrivePushing] = useState(false);
 
   const showToast = (message, type = 'success') => {
     setToast({ message, type });
@@ -753,6 +787,57 @@ export default function App() {
     }
   };
 
+  const handleSaveDriveWebhook = (val) => {
+    setDriveWebhookUrl(val);
+    try {
+      localStorage.setItem('smart_vattu_gdrive_webhook_v1', val);
+    } catch (e) {}
+  };
+
+  const handlePushToGoogleDriveNow = async () => {
+    if (currentUser?.role !== 'ADMIN') return;
+    if (!driveWebhookUrl.trim()) {
+      showToast('Vui lòng dán đường dẫn Google Apps Script Web App trước!', 'error');
+      return;
+    }
+    setDrivePushing(true);
+    const now = new Date();
+    const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}h${String(now.getMinutes()).padStart(2, '0')}`;
+    const fileName = `SMART_VATTU_DriveBackup_${stamp}.json`;
+    const payload = {
+      app: 'SMART_VATTU_QLVTCS',
+      version: '1.0',
+      exportedAt: now.toISOString(),
+      exportedBy: currentUser?.fullName || 'Admin',
+      data: { users, contracts, orders, tasks, notifications }
+    };
+    const res = await pushGoogleDriveBackup(driveWebhookUrl, fileName, payload);
+    setDrivePushing(false);
+    if (res.ok) {
+      try { localStorage.setItem('smart_vattu_last_gdrive_sync', getToday()); } catch (e) {}
+      showToast(`Đã gửi bản sao lưu "${fileName}" lên Google Drive!`);
+    } else {
+      showToast(res.reason || 'Không thể gửi lên Google Drive!', 'error');
+    }
+  };
+  // Tự động đẩy bản sao lưu lên Google Drive mỗi ngày nếu Admin đã gắn link Apps Script hợp lệ
+  useEffect(() => {
+    const cleanUrl = driveWebhookUrl.trim();
+    if (currentUser?.role !== 'ADMIN' || !cloudReady || !cleanUrl.startsWith('https://script.google.com/')) return;
+    try {
+      const lastDriveSync = localStorage.getItem('smart_vattu_last_gdrive_sync');
+      const today = getToday();
+      if (lastDriveSync !== today && (contracts.length > 0 || orders.length > 0 || tasks.length > 0)) {
+        localStorage.setItem('smart_vattu_last_gdrive_sync', today);
+        pushGoogleDriveBackup(cleanUrl, `SMART_VATTU_AutoDrive_${today}.json`, {
+          app: 'SMART_VATTU_QLVTCS',
+          exportedAt: new Date().toISOString(),
+          data: { users, contracts, orders, tasks, notifications }
+        });
+      }
+    } catch (e) {}
+  }, [currentUser, cloudReady, driveWebhookUrl]);
+
   // Tự động tải file .json dự phòng về máy Admin định kỳ mỗi 7 ngày
   useEffect(() => {
     if (currentUser?.role !== 'ADMIN' || !cloudReady) return;
@@ -844,6 +929,7 @@ export default function App() {
         completedDate: '',
         resultNote: '',
         fileName: '',
+        driveUrl: '',
         reviewNote: '',
         updatedAt: nowStr
       };
@@ -896,6 +982,7 @@ export default function App() {
           completedDate: nextCompletedDate,
           resultNote: subtaskData.resultNote,
           fileName: subtaskData.fileName,
+          driveUrl: subtaskData.driveUrl || '',
           updatedAt: nowStr
         } : st),
         history: [
@@ -998,6 +1085,7 @@ export default function App() {
         completedDate: '',
         resultNote: '',
         fileName: '',
+        driveUrl: '',
         reviewNote: '',
         updatedAt: nowStr
       };
@@ -1877,7 +1965,8 @@ export default function App() {
                     assignedTo: currentUser?.id || '',
                     manager: currentUser?.fullName || '',
                     note: '',
-                    fileName: ''
+                    fileName: '',
+                    driveUrl: ''
                   }
                 })}
                 className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold px-3 py-2 rounded-xl shadow-sm transition-all active:scale-95"
@@ -2260,9 +2349,22 @@ export default function App() {
                     </div>
                     <div>
                       <span className="text-slate-500 block">File hợp đồng</span>
-                      <span className="text-blue-600 font-semibold mt-0.5 block truncate">
-                        {activeContract.fileName || 'Chưa đính kèm'}
-                      </span>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                        <span className="text-blue-600 font-semibold truncate">
+                          {activeContract.fileName || (activeContract.driveUrl ? 'Hồ sơ Google Drive' : 'Chưa đính kèm')}
+                        </span>
+                        {activeContract.driveUrl && (
+                          <a
+                            href={normalizeDriveUrl(activeContract.driveUrl)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[10px] font-bold shrink-0"
+                            title="Mở file hợp đồng trên Google Drive"
+                          >
+                            <ExternalLink size={11} /> Mở Drive
+                          </a>
+                        )}
+                      </div>
                     </div>
                   </div>
 
@@ -2302,7 +2404,7 @@ export default function App() {
                       <button
                         onClick={() => setImportModal({
                           open: true,
-                          data: { date: getToday(), invoiceNum: '', value: '', fileName: '', note: '' }
+                          data: { date: getToday(), invoiceNum: '', value: '', fileName: '', driveUrl: '', note: '' }
                         })}
                         className="flex items-center gap-1 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold px-3 py-1.5 rounded-xl transition-colors print:hidden"
                       >
@@ -2331,7 +2433,21 @@ export default function App() {
                             <td className="px-3 py-2.5 text-slate-800">{formatDate(imp.date)}</td>
                             <td className="px-3 py-2.5 font-mono font-semibold text-blue-600">{imp.invoiceNum}</td>
                             <td className="px-3 py-2.5 font-bold text-emerald-600">{formatCurrency(imp.value)}</td>
-                            <td className="px-3 py-2.5 text-slate-600">{imp.fileName || '---'}</td>
+                            <td className="px-3 py-2.5 text-slate-600">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span>{imp.fileName || (imp.driveUrl ? 'Tài liệu Drive' : '---')}</span>
+                                {imp.driveUrl && (
+                                  <a
+                                    href={normalizeDriveUrl(imp.driveUrl)}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[10px] font-bold"
+                                  >
+                                    <ExternalLink size={10} /> Mở Drive
+                                  </a>
+                                )}
+                              </div>
+                            </td>
                             <td className="px-3 py-2.5 text-slate-600">{imp.note || '---'}</td>
                             {editable && (
                               <td className="px-3 py-2.5 text-center print:hidden">
@@ -2376,7 +2492,7 @@ export default function App() {
                       <button
                         onClick={() => setSettlementModal({
                           open: true,
-                          data: { date: getToday(), fileName: '', note: '' }
+                          data: { date: getToday(), fileName: '', driveUrl: '', note: '' }
                         })}
                         className="flex items-center gap-1 bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold px-3 py-1.5 rounded-xl transition-colors print:hidden"
                       >
@@ -2401,7 +2517,21 @@ export default function App() {
                           <tr>
                             <td className="px-3 py-2.5 text-slate-500">1</td>
                             <td className="px-3 py-2.5 font-semibold text-purple-700">{formatDate(activeContract.settlement.date)}</td>
-                            <td className="px-3 py-2.5 text-slate-700">{activeContract.settlement.fileName || '---'}</td>
+                            <td className="px-3 py-2.5 text-slate-700">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span>{activeContract.settlement.fileName || (activeContract.settlement.driveUrl ? 'Hồ sơ quyết toán Drive' : '---')}</span>
+                                {activeContract.settlement.driveUrl && (
+                                  <a
+                                    href={normalizeDriveUrl(activeContract.settlement.driveUrl)}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 text-[10px] font-bold"
+                                  >
+                                    <ExternalLink size={10} /> Mở Drive
+                                  </a>
+                                )}
+                              </div>
+                            </td>
                             <td className="px-3 py-2.5 text-slate-600">{activeContract.settlement.note || '---'}</td>
                             {editable && (
                               <td className="px-3 py-2.5 text-center print:hidden">
@@ -3095,14 +3225,27 @@ export default function App() {
                             )}
                           </div>
 
-                          {(st.resultNote || st.fileName || st.reviewNote || isTransferred) && (
+                          {/* Hiển thị kết quả báo cáo & đính kèm */}
+                          {(st.resultNote || st.fileName || st.driveUrl || st.reviewNote || isTransferred) && (
                             <div className="mt-3 pt-2.5 border-t border-slate-200 space-y-1.5 text-xs">
                               {st.resultNote && (
                                 <div className="text-slate-700"><strong className="text-slate-500">Báo cáo kết quả:</strong> {st.resultNote}</div>
                               )}
-                              {st.fileName && (
-                                <div className="text-blue-600 font-medium flex items-center gap-1.5">
-                                  <Paperclip size={13} /> <span>Tài liệu đính kèm: {st.fileName}</span>
+                              {(st.fileName || st.driveUrl) && (
+                                <div className="text-blue-600 font-medium flex flex-wrap items-center gap-2">
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <Paperclip size={13} /> <span>Tài liệu đính kèm: {st.fileName || 'Tài liệu Google Drive'}</span>
+                                  </span>
+                                  {st.driveUrl && (
+                                    <a
+                                      href={normalizeDriveUrl(st.driveUrl)}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[10px] font-bold"
+                                    >
+                                      <ExternalLink size={10} /> Mở trên Google Drive
+                                    </a>
+                                  )}
                                 </div>
                               )}
                               {st.reviewNote && (
@@ -3307,6 +3450,20 @@ export default function App() {
                 {subtaskUpdateModal.subtask.fileName && (
                   <div className="text-[11px] text-blue-600 font-medium mt-1">Đã chọn: {subtaskUpdateModal.subtask.fileName}</div>
                 )}
+              </div>
+
+              <div>
+                <label className="block text-slate-700 font-semibold mb-1">Link tài liệu Google Drive (nếu có)</label>
+                <input
+                  type="url"
+                  placeholder="https://drive.google.com/file/d/..."
+                  value={subtaskUpdateModal.subtask.driveUrl || ''}
+                  onChange={e => setSubtaskUpdateModal({
+                    ...subtaskUpdateModal,
+                    subtask: { ...subtaskUpdateModal.subtask, driveUrl: e.target.value }
+                  })}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
+                />
               </div>
 
               <div className="flex flex-wrap justify-end gap-2 pt-3 border-t border-slate-200">
@@ -3540,6 +3697,17 @@ export default function App() {
               </div>
 
               <div>
+                <label className="block text-slate-700 font-semibold mb-1">Link file hợp đồng trên Google Drive (PDF/Scan)</label>
+                <input
+                  type="url"
+                  placeholder="https://drive.google.com/file/d/..."
+                  value={contractModal.data.driveUrl || ''}
+                  onChange={e => setContractModal({ ...contractModal, data: { ...contractModal.data, driveUrl: e.target.value } })}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
                 <label className="block text-slate-700 font-semibold mb-1">Ghi chú</label>
                 <textarea
                   rows="2"
@@ -3569,7 +3737,7 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL 2: THÊM / SỬA ĐỢT NHẬP VẬT TƯ */}
+      {/* MODAL 2: THÊM / SỬA ĐỢT NHẬP VẬT TƯ (CÓ NÚT MAX) */}
       {importModal.open && activeContract && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl">
@@ -3648,6 +3816,17 @@ export default function App() {
               </div>
 
               <div>
+                <label className="block text-slate-700 font-semibold mb-1">Link Google Drive (Hóa đơn / Biên bản)</label>
+                <input
+                  type="url"
+                  placeholder="https://drive.google.com/file/d/..."
+                  value={importModal.data.driveUrl || ''}
+                  onChange={e => setImportModal({ ...importModal, data: { ...importModal.data, driveUrl: e.target.value } })}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
                 <label className="block text-slate-700 font-semibold mb-1">Ghi chú</label>
                 <textarea
                   rows="2"
@@ -3711,6 +3890,17 @@ export default function App() {
                     if (file) setSettlementModal({ ...settlementModal, data: { ...settlementModal.data, fileName: file.name } });
                   }}
                   className="w-full text-[11px] text-slate-600 file:mr-2 file:py-1.5 file:px-2.5 file:rounded-lg file:border-0 file:bg-slate-200 file:text-slate-800"
+                />
+              </div>
+
+              <div>
+                <label className="block text-slate-700 font-semibold mb-1">Link Google Drive (Biên bản quyết toán)</label>
+                <input
+                  type="url"
+                  placeholder="https://drive.google.com/file/d/..."
+                  value={settlementModal.data.driveUrl || ''}
+                  onChange={e => setSettlementModal({ ...settlementModal, data: { ...settlementModal.data, driveUrl: e.target.value } })}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-purple-500 focus:outline-none"
                 />
               </div>
 
@@ -4194,6 +4384,35 @@ export default function App() {
                     <Upload size={13} /> Nạp từ file
                   </button>
                 </div>
+              </div>
+
+              {/* KẾT NỐI ĐỒNG BỘ SAO LƯU TRỰC TIẾP LÊN GOOGLE DRIVE */}
+              <div className="p-3.5 rounded-xl bg-blue-50/70 border border-blue-200 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-bold text-blue-900">
+                    <HardDrive size={14} className="text-blue-600" />
+                    <span>Đồng bộ sao lưu trực tiếp lên Google Drive</span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={drivePushing}
+                    onClick={handlePushToGoogleDriveNow}
+                    className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-semibold"
+                  >
+                    <HardDrive size={12} />
+                    <span>{drivePushing ? 'Đang gửi...' : 'Đẩy lên Google Drive ngay'}</span>
+                  </button>
+                </div>
+                <input
+                  type="url"
+                  placeholder="Dán URL Google Apps Script Web App (https://script.google.com/macros/s/.../exec)"
+                  value={driveWebhookUrl}
+                  onChange={(e) => handleSaveDriveWebhook(e.target.value)}
+                  className="w-full bg-white border border-blue-200 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-slate-800 focus:border-blue-500 focus:outline-none"
+                />
+                <p className="text-[10px] text-slate-600 leading-relaxed">
+                  Khi đã dán URL Web App, hệ thống sẽ tự động gửi 1 bản sao lưu <code>.json</code> lên thư mục Google Drive của bạn mỗi ngày (và bất cứ khi nào bấm <strong>Đẩy lên Google Drive ngay</strong>).
+                </p>
               </div>
 
               <div>
