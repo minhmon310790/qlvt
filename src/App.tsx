@@ -1427,19 +1427,22 @@ export default function App() {
         {/* TOPBAR */}
         <header className="h-14 bg-slate-50 border-b border-slate-300 px-4 flex items-center justify-between shrink-0 print:hidden">
           <div className="flex items-center gap-3 min-w-0">
-            <h1 className="text-sm font-bold text-slate-800 truncate">
-              {view === 'dashboard' && 'Bảng điều khiển Tổng quan'}
-              {view === 'list' && 'Danh sách Hợp đồng Mua sắm'}
-              {view === 'detail' && 'Chi tiết Hợp đồng'}
-              {view === 'orders' && 'Theo dõi Tiến độ Đơn hàng'}
-              {view === 'order_detail' && 'Chi tiết Tiến độ Đơn hàng'}
-              {view === 'tasks' && 'Quản lý Giao việc & Tiến độ'}
-              {view === 'users' && 'Phân quyền & Tài khoản'}
-            </h1>
-            <span className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-200/80 border border-slate-300 text-[11px] text-slate-700 font-medium shrink-0">
-              <Calendar size={12} className="text-slate-600" />
-              <span>{vietnameseDateText} • {nowClock}</span>
-            </span>
+            {view !== 'dashboard' && (
+              <>
+                <h1 className="text-sm font-bold text-slate-800 truncate">
+                  {view === 'list' && 'Danh sách Hợp đồng Mua sắm'}
+                  {view === 'detail' && 'Chi tiết Hợp đồng'}
+                  {view === 'orders' && 'Theo dõi Tiến độ Đơn hàng'}
+                  {view === 'order_detail' && 'Chi tiết Tiến độ Đơn hàng'}
+                  {view === 'tasks' && 'Quản lý Giao việc & Tiến độ'}
+                  {view === 'users' && 'Phân quyền & Tài khoản'}
+                </h1>
+                <span className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-200/80 border border-slate-300 text-[11px] text-slate-700 font-medium shrink-0">
+                  <Calendar size={12} className="text-slate-600" />
+                  <span>{vietnameseDateText} • {nowClock}</span>
+                </span>
+              </>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -1634,15 +1637,14 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* 6 Thẻ thống kê trạng thái Giao việc */}
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                {/* 5 Thẻ thống kê trạng thái Giao việc */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
                   {[
                     { key: 'ALL', label: 'Tổng công việc', count: taskStats.ALL, color: 'text-slate-800', bg: 'bg-slate-200 border-slate-300', icon: ClipboardList },
-                    { key: 'NEW', label: 'Mới giao / Đã nhận', count: taskStats.NEW, color: 'text-sky-700', bg: 'bg-sky-50 border-sky-200', icon: Bell },
                     { key: 'IN_PROGRESS', label: 'Đang thực hiện', count: taskStats.IN_PROGRESS, color: 'text-indigo-700', bg: 'bg-indigo-50 border-indigo-200', icon: Clock },
-                    { key: 'PENDING_APPROVAL', label: 'Chờ duyệt', count: taskStats.PENDING_APPROVAL, color: 'text-amber-700', bg: 'bg-amber-50 border-amber-200', icon: CheckSquare },
+                    { key: 'PENDING_APPROVAL', label: 'Cần duyệt', count: taskStats.PENDING_APPROVAL, color: 'text-amber-700', bg: 'bg-amber-50 border-amber-200', icon: CheckSquare },
+                    { key: 'COMPLETED', label: 'Hoàn thành', count: taskStats.COMPLETED, color: 'text-emerald-700', bg: 'bg-emerald-50 border-emerald-200', icon: CheckCircle2 },
                     { key: 'OVERDUE', label: 'Quá hạn', count: taskStats.OVERDUE, color: 'text-red-700', bg: 'bg-red-50 border-red-200', icon: AlertCircle },
-                    { key: 'COMPLETED', label: 'Đã hoàn thành', count: taskStats.COMPLETED, color: 'text-emerald-700', bg: 'bg-emerald-50 border-emerald-200', icon: CheckCircle2 },
                   ].map((card) => {
                     const IconComp = card.icon;
                     return (
