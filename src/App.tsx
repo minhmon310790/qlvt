@@ -13,19 +13,23 @@ import {
 const getSupabaseConfig = () => {
   try {
     const env = (typeof import.meta !== 'undefined' && import.meta.env) ? import.meta.env : {};
-    const rawUrl = (env.VITE_SUPABASE_URL || '').trim();
-    const key = (env.VITE_SUPABASE_KEY || env.VITE_SUPABASE_ANON_KEY || '').trim();
+    const rawUrl = (env.VITE_SUPABASE_URL || 'https://kuhnxhqgvaitrmdlsace.supabase.co').trim();
+    const key = (env.VITE_SUPABASE_KEY || env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_eAuxv5L1LV08nwHHiNwMjw_xcFUQ1A5').trim();
     const url = rawUrl.replace(/\/rest\/v1\/?$/, '').replace(/\/$/, '');
     return { url, key, enabled: Boolean(url && key) };
   } catch (e) {
-    return { url: '', key: '', enabled: false };
+    return {
+      url: 'https://kuhnxhqgvaitrmdlsace.supabase.co',
+      key: 'sb_publishable_eAuxv5L1LV08nwHHiNwMjw_xcFUQ1A5',
+      enabled: true
+    };
   }
 };
 
 const SUPABASE_CFG = getSupabaseConfig();
 
 const fetchCloudStore = async (storeKey) => {
-  if (!SUPABASE_CFG.enabled) return null;
+  if (!SUPABASE_CFG.enabled) return { ok: false, reason: 'Chưa có cấu hình URL/Key' };
   try {
     const res = await fetch(
       `${SUPABASE_CFG.url}/rest/v1/app_store?key=eq.${encodeURIComponent(storeKey)}&select=value`,
@@ -36,11 +40,14 @@ const fetchCloudStore = async (storeKey) => {
         }
       }
     );
-    if (!res.ok) return null;
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      return { ok: false, status: res.status, reason: errText || `HTTP ${res.status}` };
+    }
     const rows = await res.json();
-    return Array.isArray(rows) && rows.length > 0 ? rows[0].value : undefined;
+    return { ok: true, value: Array.isArray(rows) && rows.length > 0 ? rows[0].value : undefined };
   } catch (e) {
-    return null;
+    return { ok: false, reason: e?.message || 'Lỗi kết nối mạng' };
   }
 };
 
@@ -449,6 +456,7 @@ export default function App() {
 
   const [cloudReady, setCloudReady] = useState(false);
   const [cloudSyncStatus, setCloudSyncStatus] = useState(SUPABASE_CFG.enabled ? 'syncing' : 'offline');
+  const [cloudErrorDetail, setCloudErrorDetail] = useState('');
 
   // Tải & đồng bộ dữ liệu từ Supabase khi khởi động và định kỳ mỗi 15 giây
   useEffect(() => {
@@ -461,7 +469,7 @@ export default function App() {
     let isMounted = true;
     const syncAllFromCloud = async (isInitial = false) => {
       try {
-        const [cUsers, cContracts, cOrders, cTasks, cNotifs] = await Promise.all([
+        const [rUsers, rContracts, rOrders, rTasks, rNotifs] = await Promise.all([
           fetchCloudStore('qlhd_users_v1'),
           fetchCloudStore('qlhd_contracts_v1'),
           fetchCloudStore('qlhd_orders_v1'),
@@ -471,28 +479,46 @@ export default function App() {
 
         if (!isMounted) return;
 
-        // Nếu kết nối thành công tới bảng app_store (trả về undefined hoặc dữ liệu hợp lệ)
-        const anyConnected = [cUsers, cContracts, cOrders, cTasks, cNotifs].some(v => v !== null);
-        if (anyConnected) {
+        const results = [rUsers, rContracts, rOrders, rTasks, rNotifs];
+        const firstOk = results.find(r => r && r.ok);
+        if (firstOk) {
           setCloudSyncStatus('connected');
+          setCloudErrorDetail('');
         } else {
+          const firstErr = results.find(r => r && !r.ok);
           setCloudSyncStatus('error');
+          setCloudErrorDetail(
+            firstErr?.status === 404 || (firstErr?.reason || '').includes('app_store')
+              ? 'Chưa tạo bảng app_store trong SQL Editor của Supabase'
+              : (firstErr?.reason || 'Không kết nối được Supabase')
+          );
+          return;
         }
 
-        if (Array.isArray(cUsers) && cUsers.length > 0) setUsers(cUsers);
-        else if (isInitial && cUsers === undefined) pushCloudStore('qlhd_users_v1', users);
+        if (rUsers.ok) {
+          if (Array.isArray(rUsers.value) && rUsers.value.length > 0) setUsers(rUsers.value);
+          else if (isInitial && rUsers.value === undefined) pushCloudStore('qlhd_users_v1', users);
+        }
 
-        if (Array.isArray(cContracts)) setContracts(cContracts);
-        else if (isInitial && cContracts === undefined && contracts.length > 0) pushCloudStore('qlhd_contracts_v1', contracts);
+        if (rContracts.ok) {
+          if (Array.isArray(rContracts.value)) setContracts(rContracts.value);
+          else if (isInitial && rContracts.value === undefined && contracts.length > 0) pushCloudStore('qlhd_contracts_v1', contracts);
+        }
 
-        if (Array.isArray(cOrders)) setOrders(cOrders);
-        else if (isInitial && cOrders === undefined && orders.length > 0) pushCloudStore('qlhd_orders_v1', orders);
+        if (rOrders.ok) {
+          if (Array.isArray(rOrders.value)) setOrders(rOrders.value);
+          else if (isInitial && rOrders.value === undefined && orders.length > 0) pushCloudStore('qlhd_orders_v1', orders);
+        }
 
-        if (Array.isArray(cTasks)) setTasks(cTasks);
-        else if (isInitial && cTasks === undefined && tasks.length > 0) pushCloudStore('qlhd_tasks_v1', tasks);
+        if (rTasks.ok) {
+          if (Array.isArray(rTasks.value)) setTasks(rTasks.value);
+          else if (isInitial && rTasks.value === undefined && tasks.length > 0) pushCloudStore('qlhd_tasks_v1', tasks);
+        }
 
-        if (Array.isArray(cNotifs)) setNotifications(cNotifs);
-        else if (isInitial && cNotifs === undefined && notifications.length > 0) pushCloudStore('qlhd_notifications_v1', notifications);
+        if (rNotifs.ok) {
+          if (Array.isArray(rNotifs.value)) setNotifications(rNotifs.value);
+          else if (isInitial && rNotifs.value === undefined && notifications.length > 0) pushCloudStore('qlhd_notifications_v1', notifications);
+        }
       } finally {
         if (isMounted && isInitial) setCloudReady(true);
       }
@@ -509,21 +535,21 @@ export default function App() {
   useEffect(() => {
     try { localStorage.setItem('qlhd_contracts_v1', JSON.stringify(contracts)); } catch (e) {}
     if (cloudReady && SUPABASE_CFG.enabled) {
-      pushCloudStore('qlhd_contracts_v1', contracts).then(ok => setCloudSyncStatus(ok ? 'connected' : 'error'));
+      pushCloudStore('qlhd_contracts_v1', contracts).then(ok => { if (ok) setCloudSyncStatus('connected'); });
     }
   }, [contracts, cloudReady]);
 
   useEffect(() => {
     try { localStorage.setItem('qlhd_orders_v1', JSON.stringify(orders)); } catch (e) {}
     if (cloudReady && SUPABASE_CFG.enabled) {
-      pushCloudStore('qlhd_orders_v1', orders).then(ok => setCloudSyncStatus(ok ? 'connected' : 'error'));
+      pushCloudStore('qlhd_orders_v1', orders).then(ok => { if (ok) setCloudSyncStatus('connected'); });
     }
   }, [orders, cloudReady]);
 
   useEffect(() => {
     try { localStorage.setItem('qlhd_tasks_v1', JSON.stringify(tasks)); } catch (e) {}
     if (cloudReady && SUPABASE_CFG.enabled) {
-      pushCloudStore('qlhd_tasks_v1', tasks).then(ok => setCloudSyncStatus(ok ? 'connected' : 'error'));
+      pushCloudStore('qlhd_tasks_v1', tasks).then(ok => { if (ok) setCloudSyncStatus('connected'); });
     }
   }, [tasks, cloudReady]);
 
@@ -1565,20 +1591,26 @@ export default function App() {
 
           <div className="flex items-center gap-2">
             {/* Trạng thái đồng bộ đám mây Supabase */}
-            <div
-              className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
+            <button
+              type="button"
+              onClick={() => {
+                if (cloudSyncStatus === 'connected') {
+                  showToast('Đã kết nối và đồng bộ dữ liệu trực tiếp với Supabase Cloud!');
+                } else {
+                  showToast(cloudErrorDetail || 'Chưa tạo bảng app_store trên Supabase', 'error');
+                }
+              }}
+              className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer transition-colors ${
                 cloudSyncStatus === 'connected'
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
                   : cloudSyncStatus === 'syncing'
                   ? 'bg-blue-50 text-blue-700 border-blue-200'
-                  : 'bg-amber-50 text-amber-700 border-amber-200'
+                  : 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
               }`}
               title={
                 cloudSyncStatus === 'connected'
                   ? 'Dữ liệu đang được đồng bộ trực tiếp với máy chủ đám mây Supabase'
-                  : cloudSyncStatus === 'syncing'
-                  ? 'Đang kết nối máy chủ Supabase...'
-                  : 'Đang lưu cục bộ trên trình duyệt (Chưa nhận biến Supabase hoặc chưa tạo bảng app_store)'
+                  : cloudErrorDetail || 'Bấm để xem chi tiết lỗi kết nối Supabase'
               }
             >
               {cloudSyncStatus === 'connected' ? <Cloud size={13} /> : <CloudOff size={13} />}
@@ -1587,9 +1619,9 @@ export default function App() {
                   ? 'Cloud Supabase'
                   : cloudSyncStatus === 'syncing'
                   ? 'Đang đồng bộ...'
-                  : 'Lưu cục bộ'}
+                  : 'Lỗi nối Supabase (Bấm xem)'}
               </span>
-            </div>
+            </button>
 
             {/* Chuông thông báo */}
             <div className="relative">
