@@ -291,8 +291,6 @@ const calculateStatus = (contract) => {
 
 // --- TASK STATUS ENGINE ---
 const TASK_STATUS_META = {
-  NEW: { label: 'Mới giao', color: 'bg-sky-50 text-sky-700 border-sky-200', icon: '🆕' },
-  ACCEPTED: { label: 'Đã nhận', color: 'bg-indigo-50 text-indigo-700 border-indigo-200', icon: '📥' },
   IN_PROGRESS: { label: 'Đang thực hiện', color: 'bg-blue-50 text-blue-700 border-blue-200', icon: '⚙️' },
   PENDING_APPROVAL: { label: 'Chờ duyệt', color: 'bg-amber-50 text-amber-800 border-amber-200', icon: '⏳' },
   REVISION_REQUESTED: { label: 'Yêu cầu làm lại', color: 'bg-orange-50 text-orange-700 border-orange-200', icon: '↩️' },
@@ -303,13 +301,16 @@ const TASK_STATUS_META = {
 };
 
 const getEffectiveSubtaskStatus = (subtask, dueDate) => {
-  if (!subtask) return 'NEW';
+  if (!subtask) return 'IN_PROGRESS';
   if (subtask.status === 'TRANSFERRED' || subtask.status === 'APPROVED') return subtask.status;
   const today = getToday();
   if (dueDate && diffDays(today, dueDate) > 0) {
     return 'OVERDUE';
   }
-  return subtask.status || 'NEW';
+  if (subtask.status === 'NEW' || subtask.status === 'ACCEPTED' || !subtask.status) {
+    return 'IN_PROGRESS';
+  }
+  return subtask.status;
 };
 
 const getEffectiveTaskStatus = (task) => {
@@ -320,9 +321,7 @@ const getEffectiveTaskStatus = (task) => {
   if (effectiveStatuses.includes('OVERDUE')) return 'OVERDUE';
   if (effectiveStatuses.includes('PENDING_APPROVAL')) return 'PENDING_APPROVAL';
   if (effectiveStatuses.includes('REVISION_REQUESTED')) return 'REVISION_REQUESTED';
-  if (effectiveStatuses.includes('IN_PROGRESS')) return 'IN_PROGRESS';
-  if (effectiveStatuses.includes('ACCEPTED')) return 'ACCEPTED';
-  return 'NEW';
+  return 'IN_PROGRESS';
 };
 
 // --- MAIN APPLICATION ---
@@ -549,7 +548,7 @@ export default function App() {
         id: 'st-' + Date.now() + '-' + uid,
         assigneeId: uid,
         assigneeName: u ? u.fullName : uid,
-        status: 'NEW',
+        status: 'IN_PROGRESS',
         completedDate: '',
         resultNote: '',
         fileName: '',
@@ -587,19 +586,6 @@ export default function App() {
     );
     setTaskModal({ open: false, data: null });
     showToast('Đã giao việc và gửi thông báo tới nhân viên!');
-  };
-
-  const handleAcceptSubtask = (taskId, subtaskId) => {
-    const nowStr = new Date().toLocaleString('vi-VN');
-    setTasks(prev => prev.map(t => {
-      if (t.id !== taskId) return t;
-      return {
-        ...t,
-        subtasks: t.subtasks.map(st => st.id === subtaskId ? { ...st, status: 'ACCEPTED', updatedAt: nowStr } : st),
-        history: [{ id: 'h-' + Date.now(), at: nowStr, actor: currentUser.fullName, action: 'Đã tiếp nhận công việc' }, ...t.history]
-      };
-    }));
-    showToast('Đã tiếp nhận công việc!');
   };
 
   const handleSaveSubtaskProgress = (taskId, subtaskData, submitForApproval = false) => {
@@ -716,7 +702,7 @@ export default function App() {
         id: 'st-' + Date.now() + '-' + toUserId,
         assigneeId: toUserId,
         assigneeName: targetUser?.fullName || toUserId,
-        status: 'NEW',
+        status: 'IN_PROGRESS',
         completedDate: '',
         resultNote: '',
         fileName: '',
@@ -755,7 +741,6 @@ export default function App() {
   const taskStats = useMemo(() => {
     const res = {
       ALL: tasks.length,
-      NEW: 0,
       IN_PROGRESS: 0,
       PENDING_APPROVAL: 0,
       REVISION_REQUESTED: 0,
@@ -764,8 +749,12 @@ export default function App() {
     };
     tasks.forEach(t => {
       const st = getEffectiveTaskStatus(t);
-      if (st === 'NEW' || st === 'ACCEPTED') res.NEW++;
-      else if (res[st] !== undefined) res[st]++;
+      if (st === 'IN_PROGRESS' || st === 'REVISION_REQUESTED') {
+        res.IN_PROGRESS++;
+        if (st === 'REVISION_REQUESTED') res.REVISION_REQUESTED++;
+      } else if (res[st] !== undefined) {
+        res[st]++;
+      }
     });
     return res;
   }, [tasks]);
@@ -778,8 +767,8 @@ export default function App() {
       }
       const st = getEffectiveTaskStatus(t);
       if (taskStatusFilter !== 'ALL') {
-        if (taskStatusFilter === 'NEW' && !['NEW', 'ACCEPTED'].includes(st)) return false;
-        if (taskStatusFilter !== 'NEW' && st !== taskStatusFilter) return false;
+        if (taskStatusFilter === 'IN_PROGRESS' && !['IN_PROGRESS', 'REVISION_REQUESTED'].includes(st)) return false;
+        if (taskStatusFilter !== 'IN_PROGRESS' && st !== taskStatusFilter) return false;
       }
       const q = taskSearchQuery.toLowerCase().trim();
       if (q) {
@@ -1641,7 +1630,15 @@ export default function App() {
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
                   {[
                     { key: 'ALL', label: 'Tổng công việc', count: taskStats.ALL, color: 'text-slate-800', bg: 'bg-slate-200 border-slate-300', icon: ClipboardList },
-                    { key: 'IN_PROGRESS', label: 'Đang thực hiện', count: taskStats.IN_PROGRESS, color: 'text-indigo-700', bg: 'bg-indigo-50 border-indigo-200', icon: Clock },
+                    {
+                      key: 'IN_PROGRESS',
+                      label: 'Đang thực hiện',
+                      count: taskStats.IN_PROGRESS,
+                      subNote: taskStats.REVISION_REQUESTED > 0 ? `Gồm ${taskStats.REVISION_REQUESTED} yêu cầu làm lại` : null,
+                      color: 'text-indigo-700',
+                      bg: 'bg-indigo-50 border-indigo-200',
+                      icon: Clock
+                    },
                     { key: 'PENDING_APPROVAL', label: 'Cần duyệt', count: taskStats.PENDING_APPROVAL, color: 'text-amber-700', bg: 'bg-amber-50 border-amber-200', icon: CheckSquare },
                     { key: 'COMPLETED', label: 'Hoàn thành', count: taskStats.COMPLETED, color: 'text-emerald-700', bg: 'bg-emerald-50 border-emerald-200', icon: CheckCircle2 },
                     { key: 'OVERDUE', label: 'Quá hạn', count: taskStats.OVERDUE, color: 'text-red-700', bg: 'bg-red-50 border-red-200', icon: AlertCircle },
@@ -1656,6 +1653,11 @@ export default function App() {
                         <div className="min-w-0">
                           <p className="text-[11px] font-semibold text-slate-600 group-hover:text-slate-800 truncate">{card.label}</p>
                           <p className={`text-xl font-extrabold mt-1 ${card.color}`}>{card.count}</p>
+                          {card.subNote && (
+                            <p className="text-[10px] font-semibold text-orange-700 mt-0.5 truncate" title={card.subNote}>
+                              {card.subNote}
+                            </p>
+                          )}
                         </div>
                         <div className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 ${card.bg} ${card.color}`}>
                           <IconComp size={15} />
@@ -2523,7 +2525,6 @@ export default function App() {
                       className="bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-blue-500"
                     >
                       <option value="ALL">Tất cả trạng thái ({taskStats.ALL})</option>
-                      <option value="NEW">🆕 Mới giao / Đã nhận ({taskStats.NEW})</option>
                       <option value="IN_PROGRESS">⚙️ Đang thực hiện ({taskStats.IN_PROGRESS})</option>
                       <option value="PENDING_APPROVAL">⏳ Chờ duyệt ({taskStats.PENDING_APPROVAL})</option>
                       <option value="REVISION_REQUESTED">↩️ Yêu cầu làm lại ({taskStats.REVISION_REQUESTED})</option>
@@ -2552,7 +2553,7 @@ export default function App() {
                     <tbody className="divide-y divide-slate-100">
                       {filteredTasks.map((task, idx) => {
                         const overallKey = getEffectiveTaskStatus(task);
-                        const meta = TASK_STATUS_META[overallKey] || TASK_STATUS_META.NEW;
+                        const meta = TASK_STATUS_META[overallKey] || TASK_STATUS_META.IN_PROGRESS;
                         const activeSubs = (task.subtasks || []).filter(s => s.status !== 'TRANSFERRED');
                         const completedDates = activeSubs.map(s => s.completedDate).filter(Boolean).sort();
                         const latestCompletedDate = completedDates.length > 0 ? completedDates[completedDates.length - 1] : '';
@@ -2616,7 +2617,7 @@ export default function App() {
           {/* VIEW 5B: CHI TIẾT CÔNG VIỆC, CẬP NHẬT KẾT QUẢ, PHÊ DUYỆT & CHUYỂN GIAO */}
           {view === 'tasks' && activeTask && (() => {
             const overallKey = getEffectiveTaskStatus(activeTask);
-            const overallMeta = TASK_STATUS_META[overallKey] || TASK_STATUS_META.NEW;
+            const overallMeta = TASK_STATUS_META[overallKey] || TASK_STATUS_META.IN_PROGRESS;
             const isAdmin = currentUser?.role === 'ADMIN';
 
             return (
@@ -2674,7 +2675,7 @@ export default function App() {
                   <div className="space-y-3">
                     {(activeTask.subtasks || []).map(st => {
                       const effKey = getEffectiveSubtaskStatus(st, activeTask.dueDate);
-                      const stMeta = TASK_STATUS_META[effKey] || TASK_STATUS_META.NEW;
+                      const stMeta = TASK_STATUS_META[effKey] || TASK_STATUS_META.IN_PROGRESS;
                       const isMySubtask = st.assigneeId === currentUser?.id;
                       const isTransferred = st.status === 'TRANSFERRED';
 
@@ -2697,14 +2698,6 @@ export default function App() {
                             {/* Hành động dành cho Nhân viên được giao */}
                             {!isTransferred && isMySubtask && st.status !== 'APPROVED' && (
                               <div className="flex flex-wrap items-center gap-2">
-                                {st.status === 'NEW' && (
-                                  <button
-                                    onClick={() => handleAcceptSubtask(activeTask.id, st.id)}
-                                    className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold"
-                                  >
-                                    Nhận việc
-                                  </button>
-                                )}
                                 <button
                                   onClick={() => setSubtaskUpdateModal({
                                     open: true,
