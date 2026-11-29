@@ -11,19 +11,9 @@ import {
 
 // --- SUPABASE CLOUD SYNC ENGINE ---
 const getSupabaseConfig = () => {
-  try {
-    const env = (typeof import.meta !== 'undefined' && import.meta.env) ? import.meta.env : {};
-    const rawUrl = (env.VITE_SUPABASE_URL || 'https://kuhnxhqgvaitrmdlsace.supabase.co').trim();
-    const key = (env.VITE_SUPABASE_KEY || env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_eAuxv5L1LV08nwHHiNwMjw_xcFUQ1A5').trim();
-    const url = rawUrl.replace(/\/rest\/v1\/?$/, '').replace(/\/$/, '');
-    return { url, key, enabled: Boolean(url && key) };
-  } catch (e) {
-    return {
-      url: 'https://kuhnxhqgvaitrmdlsace.supabase.co',
-      key: 'sb_publishable_eAuxv5L1LV08nwHHiNwMjw_xcFUQ1A5',
-      enabled: true
-    };
-  }
+  const url = 'https://kuhnxhqgvaitrmdlsace.supabase.co';
+  const key = 'sb_publishable_eAuxv5L1LV08nwHHiNwMjw_xcFUQ1A5';
+  return { url, key, enabled: true };
 };
 
 const SUPABASE_CFG = getSupabaseConfig();
