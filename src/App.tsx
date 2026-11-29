@@ -6,8 +6,62 @@ import {
   ChevronLeft, FileDigit, ArrowDownToLine, 
   X, ShieldAlert, Printer, Filter, ArrowUpDown, FolderCheck,
   ShoppingBag, History, Calendar, ClipboardList, Bell, Send, Check, RotateCcw, RefreshCw, Paperclip,
-  LogOut, Sparkles, Lock, UserCheck
+  LogOut, Sparkles, Lock, UserCheck, Cloud, CloudOff
 } from 'lucide-react';
+
+// --- SUPABASE CLOUD SYNC ENGINE ---
+const getSupabaseConfig = () => {
+  try {
+    const env = (typeof import.meta !== 'undefined' && import.meta.env) ? import.meta.env : {};
+    const rawUrl = (env.VITE_SUPABASE_URL || '').trim();
+    const key = (env.VITE_SUPABASE_KEY || env.VITE_SUPABASE_ANON_KEY || '').trim();
+    const url = rawUrl.replace(/\/rest\/v1\/?$/, '').replace(/\/$/, '');
+    return { url, key, enabled: Boolean(url && key) };
+  } catch (e) {
+    return { url: '', key: '', enabled: false };
+  }
+};
+
+const SUPABASE_CFG = getSupabaseConfig();
+
+const fetchCloudStore = async (storeKey) => {
+  if (!SUPABASE_CFG.enabled) return null;
+  try {
+    const res = await fetch(
+      `${SUPABASE_CFG.url}/rest/v1/app_store?key=eq.${encodeURIComponent(storeKey)}&select=value`,
+      {
+        headers: {
+          apikey: SUPABASE_CFG.key,
+          Authorization: `Bearer ${SUPABASE_CFG.key}`
+        }
+      }
+    );
+    if (!res.ok) return null;
+    const rows = await res.json();
+    return Array.isArray(rows) && rows.length > 0 ? rows[0].value : undefined;
+  } catch (e) {
+    return null;
+  }
+};
+
+const pushCloudStore = async (storeKey, value) => {
+  if (!SUPABASE_CFG.enabled) return false;
+  try {
+    const res = await fetch(`${SUPABASE_CFG.url}/rest/v1/app_store?on_conflict=key`, {
+      method: 'POST',
+      headers: {
+        apikey: SUPABASE_CFG.key,
+        Authorization: `Bearer ${SUPABASE_CFG.key}`,
+        'Content-Type': 'application/json',
+        Prefer: 'resolution=merge-duplicates,return=minimal'
+      },
+      body: JSON.stringify([{ key: storeKey, value, updated_at: new Date().toISOString() }])
+    });
+    return res.ok;
+  } catch (e) {
+    return false;
+  }
+};
 
 // --- UTILITIES ---
 const getToday = () => new Date().toISOString().split('T')[0];
@@ -232,40 +286,40 @@ const calculateStatus = (contract) => {
     };
   }
 
-  // 2. Cần quyết toán (Ưu tiên 2: Nhập >= 100% giá trị HĐ & chưa giao hồ sơ)
+  // 2. Cần quyết toán (Đã nhập đủ 100% giá trị HĐ nhưng chưa giao hồ sơ quyết toán)
   if (totalValue > 0 && totalImport >= totalValue) {
-    let runningTotal = 0;
-    let dateReached100 = today;
+    let acc = 0;
+    let reachedDate = imports[imports.length - 1]?.date || contract.signedAt || today;
     for (const imp of imports) {
-      runningTotal += Number(imp.value || 0);
-      if (runningTotal >= totalValue) {
-        dateReached100 = imp.date;
+      acc += Number(imp.value || 0);
+      if (acc >= totalValue) {
+        reachedDate = imp.date;
         break;
       }
     }
-    const delayDays = Math.max(0, diffDays(today, dateReached100));
+    const overdueDays = Math.max(0, diffDays(today, reachedDate));
     return {
       key: 'NEED_SETTLEMENT',
-      label: `Cần quyết toán (${delayDays} ngày)`,
+      label: `Cần quyết toán (${overdueDays} ngày)`,
       color: 'bg-red-50 text-red-700 border-red-200',
       dot: 'bg-red-500',
       icon: '🔴'
     };
   }
 
-  // 3. Cần thanh lý (Ưu tiên 3: Nhập < 100% giá trị HĐ, quá hạn & chưa giao hồ sơ)
+  // 3. Cần thanh lý (Đã quá hạn HĐ nhưng chưa nhập đủ giá trị và chưa quyết toán)
   if (contract.expiresAt && diffDays(today, contract.expiresAt) > 0) {
-    const overdueDays = diffDays(today, contract.expiresAt);
+    const expiredDays = diffDays(today, contract.expiresAt);
     return {
       key: 'NEED_LIQUIDATION',
-      label: `Cần thanh lý (${overdueDays} ngày)`,
-      color: 'bg-yellow-50 text-yellow-800 border-yellow-300',
-      dot: 'bg-yellow-500',
+      label: `Cần thanh lý (quá ${expiredDays} ngày)`,
+      color: 'bg-amber-50 text-amber-800 border-amber-300',
+      dot: 'bg-amber-500',
       icon: '🟡'
     };
   }
 
-  // 4. Sắp hết hạn (Ưu tiên 4: Còn <= 30 ngày đến hạn & chưa giao hồ sơ)
+  // 4. Sắp hết hạn (Còn <= 30 ngày đến hạn HĐ)
   if (contract.expiresAt) {
     const daysLeft = diffDays(contract.expiresAt, today);
     if (daysLeft >= 0 && daysLeft <= 30) {
@@ -279,7 +333,7 @@ const calculateStatus = (contract) => {
     }
   }
 
-  // 5. Đang thực hiện (Mặc định)
+  // 5. Đang thực hiện
   return {
     key: 'IN_PROGRESS',
     label: 'Đang thực hiện',
@@ -351,6 +405,7 @@ export default function App() {
   const [loginShowPass, setLoginShowPass] = useState(false);
   const [loginError, setLoginError] = useState('');
   const [nowClock, setNowClock] = useState(() => new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }));
+  const [cloudSynced, setCloudSynced] = useState(false);
 
   const formatCurrency = (val) => {
     const num = Number(val) || 0;
@@ -392,21 +447,92 @@ export default function App() {
     return [];
   });
 
+  const [cloudReady, setCloudReady] = useState(false);
+  const [cloudSyncStatus, setCloudSyncStatus] = useState(SUPABASE_CFG.enabled ? 'syncing' : 'offline');
+
+  // Tải & đồng bộ dữ liệu từ Supabase khi khởi động và định kỳ mỗi 15 giây
+  useEffect(() => {
+    if (!SUPABASE_CFG.enabled) {
+      setCloudReady(true);
+      setCloudSyncStatus('offline');
+      return;
+    }
+
+    let isMounted = true;
+    const syncAllFromCloud = async (isInitial = false) => {
+      try {
+        const [cUsers, cContracts, cOrders, cTasks, cNotifs] = await Promise.all([
+          fetchCloudStore('qlhd_users_v1'),
+          fetchCloudStore('qlhd_contracts_v1'),
+          fetchCloudStore('qlhd_orders_v1'),
+          fetchCloudStore('qlhd_tasks_v1'),
+          fetchCloudStore('qlhd_notifications_v1')
+        ]);
+
+        if (!isMounted) return;
+
+        // Nếu kết nối thành công tới bảng app_store (trả về undefined hoặc dữ liệu hợp lệ)
+        const anyConnected = [cUsers, cContracts, cOrders, cTasks, cNotifs].some(v => v !== null);
+        if (anyConnected) {
+          setCloudSyncStatus('connected');
+        } else {
+          setCloudSyncStatus('error');
+        }
+
+        if (Array.isArray(cUsers) && cUsers.length > 0) setUsers(cUsers);
+        else if (isInitial && cUsers === undefined) pushCloudStore('qlhd_users_v1', users);
+
+        if (Array.isArray(cContracts)) setContracts(cContracts);
+        else if (isInitial && cContracts === undefined && contracts.length > 0) pushCloudStore('qlhd_contracts_v1', contracts);
+
+        if (Array.isArray(cOrders)) setOrders(cOrders);
+        else if (isInitial && cOrders === undefined && orders.length > 0) pushCloudStore('qlhd_orders_v1', orders);
+
+        if (Array.isArray(cTasks)) setTasks(cTasks);
+        else if (isInitial && cTasks === undefined && tasks.length > 0) pushCloudStore('qlhd_tasks_v1', tasks);
+
+        if (Array.isArray(cNotifs)) setNotifications(cNotifs);
+        else if (isInitial && cNotifs === undefined && notifications.length > 0) pushCloudStore('qlhd_notifications_v1', notifications);
+      } finally {
+        if (isMounted && isInitial) setCloudReady(true);
+      }
+    };
+
+    syncAllFromCloud(true);
+    const intervalId = setInterval(() => syncAllFromCloud(false), 15000);
+    return () => {
+      isMounted = false;
+      clearInterval(intervalId);
+    };
+  }, []);
+
   useEffect(() => {
     try { localStorage.setItem('qlhd_contracts_v1', JSON.stringify(contracts)); } catch (e) {}
-  }, [contracts]);
+    if (cloudReady && SUPABASE_CFG.enabled) {
+      pushCloudStore('qlhd_contracts_v1', contracts).then(ok => setCloudSyncStatus(ok ? 'connected' : 'error'));
+    }
+  }, [contracts, cloudReady]);
 
   useEffect(() => {
     try { localStorage.setItem('qlhd_orders_v1', JSON.stringify(orders)); } catch (e) {}
-  }, [orders]);
+    if (cloudReady && SUPABASE_CFG.enabled) {
+      pushCloudStore('qlhd_orders_v1', orders).then(ok => setCloudSyncStatus(ok ? 'connected' : 'error'));
+    }
+  }, [orders, cloudReady]);
 
   useEffect(() => {
     try { localStorage.setItem('qlhd_tasks_v1', JSON.stringify(tasks)); } catch (e) {}
-  }, [tasks]);
+    if (cloudReady && SUPABASE_CFG.enabled) {
+      pushCloudStore('qlhd_tasks_v1', tasks).then(ok => setCloudSyncStatus(ok ? 'connected' : 'error'));
+    }
+  }, [tasks, cloudReady]);
 
   useEffect(() => {
     try { localStorage.setItem('qlhd_notifications_v1', JSON.stringify(notifications)); } catch (e) {}
-  }, [notifications]);
+    if (cloudReady && SUPABASE_CFG.enabled) {
+      pushCloudStore('qlhd_notifications_v1', notifications);
+    }
+  }, [notifications, cloudReady]);
 
   // Navigation & Filtering State
   const [view, setView] = useState('dashboard');
@@ -463,7 +589,10 @@ export default function App() {
     try {
       localStorage.setItem('qlhd_users_v1', JSON.stringify(users));
     } catch (e) {}
-  }, [users]);
+    if (cloudReady && SUPABASE_CFG.enabled) {
+      pushCloudStore('qlhd_users_v1', users).then(ok => setCloudSyncStatus(ok ? 'connected' : 'error'));
+    }
+  }, [users, cloudReady]);
 
   useEffect(() => {
     try {
@@ -1435,6 +1564,33 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2">
+            {/* Trạng thái đồng bộ đám mây Supabase */}
+            <div
+              className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
+                cloudSyncStatus === 'connected'
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : cloudSyncStatus === 'syncing'
+                  ? 'bg-blue-50 text-blue-700 border-blue-200'
+                  : 'bg-amber-50 text-amber-700 border-amber-200'
+              }`}
+              title={
+                cloudSyncStatus === 'connected'
+                  ? 'Dữ liệu đang được đồng bộ trực tiếp với máy chủ đám mây Supabase'
+                  : cloudSyncStatus === 'syncing'
+                  ? 'Đang kết nối máy chủ Supabase...'
+                  : 'Đang lưu cục bộ trên trình duyệt (Chưa nhận biến Supabase hoặc chưa tạo bảng app_store)'
+              }
+            >
+              {cloudSyncStatus === 'connected' ? <Cloud size={13} /> : <CloudOff size={13} />}
+              <span>
+                {cloudSyncStatus === 'connected'
+                  ? 'Cloud Supabase'
+                  : cloudSyncStatus === 'syncing'
+                  ? 'Đang đồng bộ...'
+                  : 'Lưu cục bộ'}
+              </span>
+            </div>
+
             {/* Chuông thông báo */}
             <div className="relative">
               <button
