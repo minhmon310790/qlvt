@@ -795,24 +795,30 @@ export default function App() {
   const activeTask = useMemo(() => tasks.find(t => t.id === activeTaskId), [tasks, activeTaskId]);
 
   // --- COMPUTED METRICS ---
+  const visibleContracts = useMemo(() => {
+    if (!currentUser) return [];
+    if (currentUser.role === 'ADMIN') return contracts;
+    return contracts.filter(c => c.createdBy === currentUser.id);
+  }, [contracts, currentUser]);
+
   const stats = useMemo(() => {
     const res = {
-      ALL: contracts.length,
+      ALL: visibleContracts.length,
       IN_PROGRESS: 0,
       NEED_SETTLEMENT: 0,
       NEED_LIQUIDATION: 0,
       EXPIRING_SOON: 0,
       SETTLED: 0
     };
-    contracts.forEach(c => {
+    visibleContracts.forEach(c => {
       const st = calculateStatus(c).key;
       if (res[st] !== undefined) res[st]++;
     });
     return res;
-  }, [contracts]);
+  }, [visibleContracts]);
 
   const filteredContracts = useMemo(() => {
-    let result = contracts.filter(c => {
+    let result = visibleContracts.filter(c => {
       const st = calculateStatus(c).key;
       const matchesStatus = statusFilter === 'ALL' || st === statusFilter;
       const q = searchQuery.toLowerCase().trim();
@@ -836,7 +842,7 @@ export default function App() {
     });
 
     return result;
-  }, [contracts, statusFilter, searchQuery, sortConfig]);
+  }, [visibleContracts, statusFilter, searchQuery, sortConfig]);
 
   const paginatedContracts = useMemo(() => {
     const start = (currentPage - 1) * itemsPerPage;
@@ -844,7 +850,7 @@ export default function App() {
   }, [filteredContracts, currentPage]);
 
   const totalPages = Math.max(1, Math.ceil(filteredContracts.length / itemsPerPage));
-  const activeContract = useMemo(() => contracts.find(c => c.id === activeContractId), [contracts, activeContractId]);
+  const activeContract = useMemo(() => visibleContracts.find(c => c.id === activeContractId), [visibleContracts, activeContractId]);
 
   // --- COMPUTED METRICS: ORDERS (PHÂN QUYỀN & LỌC) ---
   const visibleOrders = useMemo(() => {
@@ -881,11 +887,17 @@ export default function App() {
 
   const activeOrder = useMemo(() => visibleOrders.find(o => o.id === activeOrderId), [visibleOrders, activeOrderId]);
 
-  // Permission Checker
+  // Permission Checker (Chỉ người tạo hoặc Quản lý Admin mới được xem và chỉnh sửa)
   const canEditContract = (contract) => {
     if (!currentUser || !contract) return false;
     if (currentUser.role === 'ADMIN') return true;
-    return contract.createdBy === currentUser.id || contract.assignedTo === currentUser.id;
+    return contract.createdBy === currentUser.id;
+  };
+
+  const canEditOrder = (order) => {
+    if (!currentUser || !order) return false;
+    if (currentUser.role === 'ADMIN') return true;
+    return order.createdBy === currentUser.id;
   };
 
   // --- CRUD HANDLERS: CONTRACT ---
@@ -1338,7 +1350,7 @@ export default function App() {
               }`}
             >
               <FileText size={16} className="shrink-0 text-emerald-400" />
-              <span className="hidden md:inline truncate">Hợp đồng ({contracts.length})</span>
+              <span className="hidden md:inline truncate">Hợp đồng ({visibleContracts.length})</span>
             </button>
 
             <button
@@ -1756,11 +1768,14 @@ export default function App() {
                                 Còn: {formatCurrency(remaining)}
                               </div>
                             </td>
-                            <td className="px-3 py-2.5 truncate">
-                              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${status.color}`}>
+                            <td className="px-3 py-2.5">
+                              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border max-w-full ${status.color}`}>
                                 <span>{status.icon}</span>
                                 <span className="truncate">{status.label}</span>
                               </span>
+                              <div className="text-[10px] text-slate-500 mt-1 truncate" title={`Ngày ký: ${formatDate(contract.signedAt)} • Hết hạn: ${formatDate(contract.expiresAt)}`}>
+                                Ký: <span className="font-medium text-slate-700">{formatDate(contract.signedAt)}</span> • Hạn: <span className="font-medium text-slate-700">{formatDate(contract.expiresAt)}</span>
+                              </div>
                             </td>
                             <td className="px-3 py-2.5 text-center" onClick={(e) => e.stopPropagation()}>
                               <button
@@ -1858,13 +1873,17 @@ export default function App() {
                 <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-2xs">
                   <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 border-b border-slate-200 pb-4">
                     <div>
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex flex-wrap items-center gap-2.5">
                         <span className="font-mono text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200 px-2.5 py-0.5 rounded-lg">
                           {activeContract.code}
                         </span>
                         <span className={`inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-xs font-semibold border ${status.color}`}>
                           <span>{status.icon}</span>
                           <span>{status.label}</span>
+                        </span>
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200">
+                          <Calendar size={12} className="text-slate-500" />
+                          <span>Ngày HĐ: <strong>{formatDate(activeContract.signedAt)}</strong></span>
                         </span>
                       </div>
                       <h2 className="text-lg font-bold text-slate-900 mt-2">{activeContract.name}</h2>
@@ -2193,13 +2212,15 @@ export default function App() {
                             </td>
                             <td className="px-3 py-2.5 text-center" onClick={(e) => e.stopPropagation()}>
                               <div className="inline-flex items-center gap-1">
-                                <button
-                                  onClick={() => openOrderFormModal(order)}
-                                  className="p-1.5 text-slate-500 hover:text-amber-600 bg-slate-50 rounded-lg border border-slate-200"
-                                  title="Chỉnh sửa"
-                                >
-                                  <Edit size={13} />
-                                </button>
+                                {canEditOrder(order) && (
+                                  <button
+                                    onClick={() => openOrderFormModal(order)}
+                                    className="p-1.5 text-slate-500 hover:text-amber-600 bg-slate-50 rounded-lg border border-slate-200"
+                                    title="Chỉnh sửa"
+                                  >
+                                    <Edit size={13} />
+                                  </button>
+                                )}
                                 <button
                                   onClick={() => { setActiveOrderId(order.id); setView('order_detail'); }}
                                   className="p-1.5 text-slate-500 hover:text-blue-600 bg-slate-50 rounded-lg border border-slate-200"
@@ -2250,18 +2271,22 @@ export default function App() {
                   </button>
 
                   <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => openOrderFormModal(activeOrder)}
-                      className="flex items-center gap-1.5 text-xs font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-3 py-1.5 rounded-xl"
-                    >
-                      <Edit size={14} /> Chỉnh sửa / Cập nhật tiến độ
-                    </button>
-                    <button
-                      onClick={() => handleDeleteOrder(activeOrder.id)}
-                      className="flex items-center gap-1.5 text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-100 border border-red-200 px-3 py-1.5 rounded-xl"
-                    >
-                      <Trash2 size={14} /> Xóa đơn hàng
-                    </button>
+                    {canEditOrder(activeOrder) && (
+                      <>
+                        <button
+                          onClick={() => openOrderFormModal(activeOrder)}
+                          className="flex items-center gap-1.5 text-xs font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-3 py-1.5 rounded-xl"
+                        >
+                          <Edit size={14} /> Chỉnh sửa / Cập nhật tiến độ
+                        </button>
+                        <button
+                          onClick={() => handleDeleteOrder(activeOrder.id)}
+                          className="flex items-center gap-1.5 text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-100 border border-red-200 px-3 py-1.5 rounded-xl"
+                        >
+                          <Trash2 size={14} /> Xóa đơn hàng
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
 
