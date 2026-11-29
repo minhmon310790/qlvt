@@ -1,12 +1,12 @@
 // @ts-nocheck
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { 
   Home, FileText, Users, Search, Plus, Eye, EyeOff, Edit, Trash2, KeyRound,
   FileDown, CheckCircle2, AlertCircle, Clock, CheckSquare, 
   ChevronLeft, FileDigit, ArrowDownToLine, 
   X, ShieldAlert, Printer, Filter, ArrowUpDown, FolderCheck,
   ShoppingBag, History, Calendar, ClipboardList, Bell, Send, Check, RotateCcw, RefreshCw, Paperclip,
-  LogOut, Sparkles, Lock, UserCheck, Cloud, CloudOff
+  LogOut, Sparkles, Lock, UserCheck, Cloud, CloudOff, Download, Upload
 } from 'lucide-react';
 
 // --- SUPABASE CLOUD SYNC ENGINE ---
@@ -233,8 +233,7 @@ const validateOrderData = (data, allOrders) => {
     }
   }
 
-  // 2. Kiểm tra trình tự ngày tháng (so sánh ngày lịch, không tính giờ phút)
-  // Ngày Thư mời >= Ngày Quyết định >= Ngày Dự toán >= Ngày hết hạn TMTK > Ngày TMTK ít nhất 2 ngày >= Ngày đơn hàng >= Ngày CV
+  // 2. Kiểm tra trình tự ngày tháng
   if (data.orderDate && data.cvDate && diffDays(data.orderDate, data.cvDate) < 0) {
     errors.orderDate = 'Ngày đơn hàng phải lớn hơn hoặc bằng Ngày CV.';
   }
@@ -403,7 +402,6 @@ export default function App() {
   const [loginShowPass, setLoginShowPass] = useState(false);
   const [loginError, setLoginError] = useState('');
   const [nowClock, setNowClock] = useState(() => new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }));
-  const [cloudSynced, setCloudSynced] = useState(false);
 
   const formatCurrency = (val) => {
     const num = Number(val) || 0;
@@ -512,6 +510,37 @@ export default function App() {
           if (Array.isArray(rNotifs.value)) setNotifications(rNotifs.value);
           else if (isInitial && rNotifs.value === undefined && notifications.length > 0) pushCloudStore('qlhd_notifications_v1', notifications);
         }
+
+        // Tự động chụp bản sao lưu hàng ngày lên Supabase Cloud (lưu giữ 14 ngày gần nhất)
+        if (isInitial) {
+          const todayKey = getToday();
+          const finalUsers = (rUsers.ok && Array.isArray(rUsers.value) && rUsers.value.length > 0) ? rUsers.value : users;
+          const finalContracts = (rContracts.ok && Array.isArray(rContracts.value)) ? rContracts.value : contracts;
+          const finalOrders = (rOrders.ok && Array.isArray(rOrders.value)) ? rOrders.value : orders;
+          const finalTasks = (rTasks.ok && Array.isArray(rTasks.value)) ? rTasks.value : tasks;
+          const finalNotifs = (rNotifs.ok && Array.isArray(rNotifs.value)) ? rNotifs.value : notifications;
+
+          const snapRes = await fetchCloudStore('qlhd_auto_backups_v1');
+          const existingSnaps = (snapRes.ok && Array.isArray(snapRes.value)) ? snapRes.value : [];
+          const hasTodaySnap = existingSnaps.some(s => s.date === todayKey);
+
+          if (!hasTodaySnap && (finalContracts.length > 0 || finalOrders.length > 0 || finalTasks.length > 0 || finalUsers.length > 0)) {
+            const newSnap = {
+              date: todayKey,
+              createdAt: new Date().toLocaleString('vi-VN'),
+              summary: `${finalContracts.length} HĐ • ${finalOrders.length} ĐH • ${finalTasks.length} Việc`,
+              data: {
+                users: finalUsers,
+                contracts: finalContracts,
+                orders: finalOrders,
+                tasks: finalTasks,
+                notifications: finalNotifs
+              }
+            };
+            const nextSnaps = [newSnap, ...existingSnaps].slice(0, 14);
+            await pushCloudStore('qlhd_auto_backups_v1', nextSnaps);
+          }
+        }
       } finally {
         if (isMounted && isInitial) setCloudReady(true);
       }
@@ -599,6 +628,10 @@ export default function App() {
   const [confirmDialog, setConfirmDialog] = useState(null);
   const [toast, setToast] = useState(null);
 
+  // Backup State & Ref (Chỉ dành cho ADMIN)
+  const backupFileInputRef = useRef(null);
+  const [backupModal, setBackupModal] = useState({ open: false, snapshots: [], loading: false });
+
   const showToast = (message, type = 'success') => {
     setToast({ message, type });
     setTimeout(() => setToast(null), 3200);
@@ -622,6 +655,118 @@ export default function App() {
       }
     } catch (e) {}
   }, [currentUser]);
+
+  // --- SAO LƯU & KHÔI PHỤC DỮ LIỆU THỦ CÔNG + TỰ ĐỘNG (CHỈ DÀNH CHO ADMIN) ---
+  const handleManualBackup = () => {
+    if (currentUser?.role !== 'ADMIN') return;
+    const backupPayload = {
+      app: 'SMART_VATTU_QLVTCS',
+      version: '1.0',
+      exportedAt: new Date().toISOString(),
+      exportedBy: currentUser?.fullName || 'Admin',
+      data: {
+        users,
+        contracts,
+        orders,
+        tasks,
+        notifications
+      }
+    };
+    const jsonStr = JSON.stringify(backupPayload, null, 2);
+    const blob = new Blob([jsonStr], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const now = new Date();
+    const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}h${String(now.getMinutes()).padStart(2, '0')}`;
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `SMART_VATTU_Backup_${stamp}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast('Đã tải file sao lưu dữ liệu (.json) về máy tính!');
+  };
+
+  const handleRestoreBackupFile = (e) => {
+    if (currentUser?.role !== 'ADMIN') return;
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      try {
+        const parsed = JSON.parse(ev.target?.result || '{}');
+        const d = parsed.data || parsed;
+        if (!Array.isArray(d.users) && !Array.isArray(d.contracts) && !Array.isArray(d.orders) && !Array.isArray(d.tasks)) {
+          showToast('File không đúng định dạng sao lưu của SMART VẬT TƯ!', 'error');
+          return;
+        }
+        setConfirmDialog({
+          title: 'Xác nhận khôi phục dữ liệu',
+          message: `Bạn có chắc muốn khôi phục dữ liệu từ file "${file.name}"? Toàn bộ dữ liệu hiện tại sẽ được thay thế bằng bản sao lưu này và đồng bộ lên Supabase Cloud.`,
+          onConfirm: () => {
+            if (Array.isArray(d.users) && d.users.length > 0) setUsers(d.users);
+            if (Array.isArray(d.contracts)) setContracts(d.contracts);
+            if (Array.isArray(d.orders)) setOrders(d.orders);
+            if (Array.isArray(d.tasks)) setTasks(d.tasks);
+            if (Array.isArray(d.notifications)) setNotifications(d.notifications);
+            setConfirmDialog(null);
+            setBackupModal({ open: false, snapshots: [], loading: false });
+            showToast('Khôi phục dữ liệu thành công và đã đồng bộ lên Cloud!');
+          }
+        });
+      } catch (err) {
+        showToast('Không thể đọc file sao lưu (lỗi cú pháp JSON)!', 'error');
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const openAutoBackupManager = async () => {
+    if (currentUser?.role !== 'ADMIN') return;
+    setBackupModal({ open: true, snapshots: [], loading: true });
+    const res = await fetchCloudStore('qlhd_auto_backups_v1');
+    const list = (res.ok && Array.isArray(res.value)) ? res.value : [];
+    setBackupModal({ open: true, snapshots: list, loading: false });
+  };
+
+  const handleCreateSnapshotNow = async () => {
+    if (currentUser?.role !== 'ADMIN') return;
+    const todayKey = getToday();
+    const res = await fetchCloudStore('qlhd_auto_backups_v1');
+    const existing = (res.ok && Array.isArray(res.value)) ? res.value : [];
+    const newSnap = {
+      date: todayKey,
+      createdAt: new Date().toLocaleString('vi-VN'),
+      summary: `${contracts.length} HĐ • ${orders.length} ĐH • ${tasks.length} Việc`,
+      data: { users, contracts, orders, tasks, notifications }
+    };
+    const filtered = existing.filter(s => s.date !== todayKey);
+    const nextList = [newSnap, ...filtered].slice(0, 14);
+    const ok = await pushCloudStore('qlhd_auto_backups_v1', nextList);
+    if (ok) {
+      setBackupModal({ open: true, snapshots: nextList, loading: false });
+      showToast('Đã chụp bản sao lưu hôm nay lên Supabase Cloud!');
+    } else {
+      showToast('Lỗi khi lưu bản sao lưu lên Cloud!', 'error');
+    }
+  };
+
+  // Tự động tải file .json dự phòng về máy Admin định kỳ mỗi 7 ngày
+  useEffect(() => {
+    if (currentUser?.role !== 'ADMIN' || !cloudReady) return;
+    try {
+      const lastAutoDownload = localStorage.getItem('smart_vattu_last_auto_dl');
+      const today = getToday();
+      if (!lastAutoDownload || diffDays(today, lastAutoDownload) >= 7) {
+        if (contracts.length > 0 || orders.length > 0 || tasks.length > 0) {
+          localStorage.setItem('smart_vattu_last_auto_dl', today);
+          handleManualBackup();
+        }
+      }
+    } catch (e) {}
+  }, [currentUser, cloudReady]);
 
   const handleLoginSubmit = (e) => {
     e.preventDefault();
@@ -658,7 +803,6 @@ export default function App() {
     }));
     setNotifications(prev => [...newItems, ...prev]);
 
-    // Browser Push Notification
     try {
       if ('Notification' in window) {
         if (Notification.permission === 'granted') {
@@ -989,11 +1133,10 @@ export default function App() {
   const totalPages = Math.max(1, Math.ceil(filteredContracts.length / itemsPerPage));
   const activeContract = useMemo(() => visibleContracts.find(c => c.id === activeContractId), [visibleContracts, activeContractId]);
 
-  // --- COMPUTED METRICS: ORDERS (PHÂN QUYỀN & LỌC) ---
+  // --- COMPUTED METRICS: ORDERS ---
   const visibleOrders = useMemo(() => {
     if (!currentUser) return [];
     if (currentUser.role === 'ADMIN') return orders;
-    // Tài khoản nhân viên chỉ được xem dữ liệu của mình tạo
     return orders.filter(o => o.createdBy === currentUser.id);
   }, [orders, currentUser]);
 
@@ -1024,7 +1167,6 @@ export default function App() {
 
   const activeOrder = useMemo(() => visibleOrders.find(o => o.id === activeOrderId), [visibleOrders, activeOrderId]);
 
-  // Permission Checker (Chỉ người tạo hoặc Quản lý Admin mới được xem và chỉnh sửa)
   const canEditContract = (contract) => {
     if (!currentUser || !contract) return false;
     if (currentUser.role === 'ADMIN') return true;
@@ -1232,7 +1374,6 @@ export default function App() {
 
   // --- BACKEND VALIDATION & CRUD HANDLERS: ORDERS ---
   const handleSaveOrder = (formData) => {
-    // Kiểm tra lại toàn bộ điều kiện trùng lặp và trình tự ngày tháng ở Backend trước khi lưu
     const backendErrors = validateOrderData(formData, orders);
     if (Object.keys(backendErrors).length > 0) {
       setOrderModal(prev => ({ ...prev, errors: backendErrors }));
@@ -1360,10 +1501,8 @@ export default function App() {
           backgroundImage: `url('/caoson-bg.jpg'), url('https://caosoncoal.com.vn/wp-content/uploads/2021/05/banner-than-cao-son.jpg')`
         }}
       >
-        {/* Lớp phủ làm dịu nhẹ để khung đăng nhập nổi bật mà vẫn nhìn rõ toàn cảnh ảnh nền */}
         <div className="absolute inset-0 bg-gradient-to-b from-slate-900/15 via-slate-900/35 to-slate-950/65 pointer-events-none" />
 
-        {/* Khoảng trống phía trên trên màn hình lớn để lộ rõ tiêu đề "TẬP ĐOÀN CÔNG NGHIỆP THAN - KHOÁNG SẢN VIỆT NAM / CÔNG TY CỔ PHẦN THAN CAO SƠN - TKV" trên ảnh nền */}
         <div className="w-full max-w-md sm:mt-24 bg-white/90 backdrop-blur-md border border-white/80 rounded-3xl shadow-2xl p-6 sm:p-8 space-y-5 relative z-10">
           <div className="text-center space-y-2">
             <div className="w-16 h-16 mx-auto flex items-center justify-center drop-shadow-md">
@@ -1444,7 +1583,7 @@ export default function App() {
 
   return (
     <div className="flex h-screen bg-slate-200/80 text-slate-800 font-sans overflow-hidden select-none sm:select-auto">
-      {/* SIDEBAR PHONG CÁCH CLASSIC (XANH THAN DỊU MẮT) */}
+      {/* SIDEBAR */}
       <aside className="w-16 md:w-56 bg-slate-800 text-slate-200 border-r border-slate-700 flex flex-col justify-between shrink-0 transition-all shadow-md print:hidden">
         <div>
           <div className="h-14 flex items-center justify-center md:justify-start md:px-4 border-b border-slate-700/80 gap-2.5 bg-slate-900/40">
@@ -1583,6 +1722,37 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2">
+            {/* Cụm nút Sao lưu Thủ công & Tự động (Chỉ hiển thị với tài khoản ADMIN) */}
+            {currentUser?.role === 'ADMIN' && (
+              <div className="flex items-center gap-1.5">
+                <input
+                  ref={backupFileInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={handleRestoreBackupFile}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={handleManualBackup}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 transition-colors"
+                  title="Tải file sao lưu toàn bộ dữ liệu (.json) về máy tính"
+                >
+                  <Download size={13} />
+                  <span className="hidden md:inline">Sao lưu</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={openAutoBackupManager}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 transition-colors"
+                  title="Trung tâm tự động sao lưu 14 ngày & Khôi phục dữ liệu"
+                >
+                  <History size={13} />
+                  <span className="hidden lg:inline">Sao lưu tự động</span>
+                </button>
+              </div>
+            )}
+
             {/* Trạng thái đồng bộ đám mây Supabase */}
             <button
               type="button"
@@ -1751,7 +1921,7 @@ export default function App() {
             </div>
           </div>
 
-          {/* VIEW 1: DASHBOARD (CHỈ HIỂN THỊ CÁC THẺ SỐ LIỆU TỔNG QUAN GỌN GÀNG) */}
+          {/* VIEW 1: DASHBOARD */}
           {view === 'dashboard' && (
             <div className="space-y-5 max-w-7xl mx-auto pb-6">
               {/* PHẦN 1: TỔNG QUAN HỢP ĐỒNG */}
@@ -1854,7 +2024,6 @@ export default function App() {
           {/* VIEW 2: CONTRACT LIST */}
           {view === 'list' && (
             <div className="flex flex-col h-full max-w-7xl mx-auto space-y-3">
-              {/* Filter & Search Bar */}
               <div className="bg-slate-50 border border-slate-300 rounded-2xl p-3 flex flex-col md:flex-row gap-2.5 justify-between items-stretch md:items-center shadow-2xs">
                 <div className="flex flex-wrap items-center gap-2 flex-1">
                   <div className="relative flex-1 min-w-[200px] max-w-xs">
@@ -1896,7 +2065,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Compact Fixed Table */}
               <div className="bg-slate-50 border border-slate-300 rounded-2xl overflow-hidden flex-1 flex flex-col min-h-0 shadow-2xs">
                 <div className="overflow-y-auto flex-1">
                   <table className="w-full text-[12px] text-left table-fixed">
@@ -1906,7 +2074,7 @@ export default function App() {
                         <th className="px-3 py-2.5 w-28 cursor-pointer hover:text-slate-900" onClick={() => handleSort('code')}>
                           <div className="flex items-center gap-1">Số HĐ <ArrowUpDown size={11} /></div>
                         </th>
-                        <th className="px-3 py-2.5 pr-3">Tên HĐ & Đối tác</th>
+                        <th className="px-3 py-2.5 pr-3">Tên HĐ &amp; Đối tác</th>
                         <th className="px-3 py-2.5 w-40 cursor-pointer hover:text-slate-900" onClick={() => handleSort('totalValue')}>
                           <div className="flex items-center gap-1">Tiến độ nhập <ArrowUpDown size={11} /></div>
                         </th>
@@ -2019,7 +2187,6 @@ export default function App() {
 
             return (
               <div className="max-w-5xl mx-auto space-y-4 pb-8">
-                {/* Action Header */}
                 <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
                   <button
                     onClick={() => setView('list')}
@@ -2268,10 +2435,9 @@ export default function App() {
             );
           })()}
 
-          {/* VIEW: ORDERS LIST (THEO DÕI TIẾN ĐỘ ĐƠN HÀNG) */}
+          {/* VIEW: ORDERS LIST */}
           {view === 'orders' && (
             <div className="flex flex-col h-full max-w-7xl mx-auto space-y-3">
-              {/* Filter & Search Bar */}
               <div className="bg-white border border-slate-200 rounded-2xl p-3 flex flex-col lg:flex-row gap-2.5 justify-between items-stretch lg:items-center shadow-2xs">
                 <div className="flex flex-wrap items-center gap-2 flex-1">
                   <div className="relative flex-1 min-w-[200px] max-w-xs">
@@ -2335,7 +2501,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Orders Table */}
               <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden flex-1 flex flex-col min-h-0 shadow-2xs">
                 <div className="overflow-y-auto flex-1">
                   <table className="w-full text-[12px] text-left table-fixed">
@@ -2354,7 +2519,7 @@ export default function App() {
                         >
                           <div className="flex items-center gap-1">Ngày ĐH <ArrowUpDown size={11} /></div>
                         </th>
-                        <th className="px-3 py-2.5">Thông tin văn bản & Tiến độ</th>
+                        <th className="px-3 py-2.5">Thông tin văn bản &amp; Tiến độ</th>
                         <th className="px-3 py-2.5 w-44">Giai đoạn hiện tại</th>
                         <th className="px-3 py-2.5 w-28 hidden md:table-cell">Người tạo</th>
                         <th className="px-3 py-2.5 text-center w-20">Thao tác</th>
@@ -2432,7 +2597,7 @@ export default function App() {
             </div>
           )}
 
-          {/* VIEW: ORDER DETAIL (CHI TIẾT TIẾN ĐỘ ĐƠN HÀNG & LỊCH SỬ) */}
+          {/* VIEW: ORDER DETAIL */}
           {view === 'order_detail' && activeOrder && (() => {
             const stage = calculateOrderStage(activeOrder);
             const milestones = [
@@ -2475,7 +2640,6 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Order Header Summary */}
                 <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 shadow-2xs">
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
                     <div>
@@ -2494,7 +2658,6 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Timeline Milestones */}
                   <div>
                     <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-3 flex items-center gap-1.5">
                       <Calendar size={14} className="text-blue-600" /> Tiến độ 7 mốc thời gian thực hiện
@@ -2515,11 +2678,10 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Order Change History */}
                 <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs">
                   <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2 mb-3">
                     <History size={16} className="text-blue-600" />
-                    <span>Lịch sử cập nhật & thay đổi thông tin đơn hàng</span>
+                    <span>Lịch sử cập nhật &amp; thay đổi thông tin đơn hàng</span>
                   </h3>
                   <div className="space-y-2 text-xs">
                     {(activeOrder.history || []).map((h) => (
@@ -2542,7 +2704,7 @@ export default function App() {
             <div className="max-w-5xl mx-auto bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-2xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-sm font-bold text-slate-800">Danh sách Tài khoản & Phân quyền</h2>
+                  <h2 className="text-sm font-bold text-slate-800">Danh sách Tài khoản &amp; Phân quyền</h2>
                   <p className="text-xs text-slate-500">Quản trị viên có thể xem toàn bộ mật khẩu, tạo tài khoản mới và cấp lại mật khẩu cho nhân viên.</p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -2664,10 +2826,9 @@ export default function App() {
             </div>
           )}
 
-          {/* VIEW 5: QUẢN LÝ GIAO VIỆC (DANH SÁCH & THỐNG KÊ) */}
+          {/* VIEW 5: QUẢN LÝ GIAO VIỆC */}
           {view === 'tasks' && !activeTask && (
             <div className="max-w-7xl mx-auto space-y-3">
-              {/* Filter & Search Bar */}
               <div className="bg-white border border-slate-200 rounded-2xl p-3 flex flex-col lg:flex-row gap-2.5 justify-between items-stretch lg:items-center shadow-2xs">
                 <div className="flex flex-wrap items-center gap-2 flex-1">
                   {currentUser?.role === 'ADMIN' && (
@@ -2716,7 +2877,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Tasks Table */}
               <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs text-left">
@@ -2795,7 +2955,7 @@ export default function App() {
             </div>
           )}
 
-          {/* VIEW 5B: CHI TIẾT CÔNG VIỆC, CẬP NHẬT KẾT QUẢ, PHÊ DUYỆT & CHUYỂN GIAO */}
+          {/* VIEW 5B: CHI TIẾT CÔNG VIỆC */}
           {view === 'tasks' && activeTask && (() => {
             const overallKey = getEffectiveTaskStatus(activeTask);
             const overallMeta = TASK_STATUS_META[overallKey] || TASK_STATUS_META.IN_PROGRESS;
@@ -2830,7 +2990,6 @@ export default function App() {
                   )}
                 </div>
 
-                {/* Thông tin chung công việc */}
                 <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 shadow-2xs">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
                     <div>
@@ -2850,9 +3009,8 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Danh sách nhiệm vụ cá nhân theo từng nhân viên */}
                 <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 shadow-2xs">
-                  <h3 className="text-sm font-bold text-slate-800">Phân công thực hiện & Kết quả từng nhân viên</h3>
+                  <h3 className="text-sm font-bold text-slate-800">Phân công thực hiện &amp; Kết quả từng nhân viên</h3>
                   <div className="space-y-3">
                     {(activeTask.subtasks || []).map(st => {
                       const effKey = getEffectiveSubtaskStatus(st, activeTask.dueDate);
@@ -2876,7 +3034,6 @@ export default function App() {
                               </div>
                             </div>
 
-                            {/* Hành động dành cho Nhân viên được giao */}
                             {!isTransferred && isMySubtask && st.status !== 'APPROVED' && (
                               <div className="flex flex-wrap items-center gap-2">
                                 <button
@@ -2892,7 +3049,6 @@ export default function App() {
                               </div>
                             )}
 
-                            {/* Hành động dành cho Quản lý (Admin): Duyệt / Yêu cầu làm lại / Chuyển giao */}
                             {!isTransferred && isAdmin && (
                               <div className="flex flex-wrap items-center gap-2">
                                 {st.status !== 'APPROVED' && (
@@ -2939,7 +3095,6 @@ export default function App() {
                             )}
                           </div>
 
-                          {/* Hiển thị kết quả báo cáo & đính kèm */}
                           {(st.resultNote || st.fileName || st.reviewNote || isTransferred) && (
                             <div className="mt-3 pt-2.5 border-t border-slate-200 space-y-1.5 text-xs">
                               {st.resultNote && (
@@ -2968,11 +3123,10 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Lịch sử xử lý & Chuyển giao */}
                 <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs">
                   <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2 mb-3">
                     <History size={16} className="text-blue-600" />
-                    <span>Lịch sử xử lý & Chuyển giao</span>
+                    <span>Lịch sử xử lý &amp; Chuyển giao</span>
                   </h3>
                   <div className="space-y-2 text-xs">
                     {(activeTask.history || []).map(h => (
@@ -2991,7 +3145,7 @@ export default function App() {
         </main>
       </div>
 
-      {/* MODAL 5: GIAO VIỆC MỚI (CHO PHÉP CHỌN MỘT HOẶC NHIỀU NHÂN VIÊN) */}
+      {/* MODAL 5: GIAO VIỆC MỚI */}
       {taskModal.open && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl">
@@ -3091,7 +3245,7 @@ export default function App() {
                   Hủy
                 </button>
                 <button type="submit" className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">
-                  Giao việc & Gửi thông báo
+                  Giao việc &amp; Gửi thông báo
                 </button>
               </div>
             </form>
@@ -3099,12 +3253,12 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL 6: NHÂN VIÊN CẬP NHẬT TIẾN ĐỘ & GỬI KẾT QUẢ */}
+      {/* MODAL 6: NHÂN VIÊN CẬP NHẬT TIẾN ĐỘ */}
       {subtaskUpdateModal.open && subtaskUpdateModal.subtask && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl">
             <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-              <h3 className="text-sm font-bold text-slate-800">Cập nhật & Gửi kết quả công việc</h3>
+              <h3 className="text-sm font-bold text-slate-800">Cập nhật &amp; Gửi kết quả công việc</h3>
               <button onClick={() => setSubtaskUpdateModal({ open: false, taskId: null, subtask: null })} className="text-slate-400 hover:text-slate-700"><X size={18} /></button>
             </div>
             <div className="p-5 space-y-3 text-xs">
@@ -3415,7 +3569,7 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL 2: THÊM / SỬA ĐỢT NHẬP VẬT TƯ (CÓ NÚT MAX) */}
+      {/* MODAL 2: THÊM / SỬA ĐỢT NHẬP VẬT TƯ */}
       {importModal.open && activeContract && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl">
@@ -3673,7 +3827,7 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL ĐỔI MẬT KHẨU (DÙNG CHUNG CHO CÁ NHÂN & ADMIN CẤP LẠI MK) */}
+      {/* MODAL ĐỔI MẬT KHẨU */}
       {passwordModal.open && passwordModal.targetUser && (() => {
         const isSelfChange = passwordModal.targetUser.id === currentUser?.id;
         const isAdminResettingOther = currentUser?.role === 'ADMIN' && !isSelfChange;
@@ -3754,7 +3908,7 @@ export default function App() {
         );
       })()}
 
-      {/* MODAL ĐƠN HÀNG: THÊM / SỬA ĐƠN HÀNG (15 TRƯỜNG + KIỂM SOÁT TRÙNG LẶP & TRÌNH TỰ NGÀY) */}
+      {/* MODAL ĐƠN HÀNG */}
       {orderModal.open && orderModal.data && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-3xl overflow-hidden shadow-2xl">
@@ -3830,7 +3984,7 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Nhóm 2: TMTK (Thư mời tham khảo) & Dự toán */}
+              {/* Nhóm 2: TMTK & Dự toán */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-200">
                 <div>
                   <label className="block text-slate-700 font-semibold mb-1">6a. Ngày TMTK (Thư mời tham khảo)</label>
@@ -3864,7 +4018,7 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Nhóm 3: Quyết định & Thư mời (Kiểm soát trùng lặp UNIQUE) */}
+              {/* Nhóm 3: Quyết định & Thư mời */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200">
                 <div>
                   <label className="block text-slate-700 font-semibold mb-1">Số Quyết định (Không trùng lặp)</label>
@@ -3994,6 +4148,110 @@ export default function App() {
         </div>
       )}
 
+      {/* MODAL QUẢN LÝ TỰ ĐỘNG SAO LƯU 14 NGÀY & KHÔI PHỤC (CHỈ ADMIN) */}
+      {backupModal.open && currentUser?.role === 'ADMIN' && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-xl overflow-hidden shadow-2xl">
+            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+              <div className="flex items-center gap-2">
+                <History size={16} className="text-amber-600" />
+                <h3 className="text-sm font-bold text-slate-800">Trung tâm Sao lưu Tự động &amp; Khôi phục Dữ liệu</h3>
+              </div>
+              <button onClick={() => setBackupModal({ open: false, snapshots: [], loading: false })} className="text-slate-400 hover:text-slate-700">
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs max-h-[82vh] overflow-y-auto">
+              <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-amber-50/70 border border-amber-200">
+                <div className="text-slate-700">
+                  <strong className="text-amber-900 block">Cơ chế tự động sao lưu kép đang hoạt động:</strong>
+                  <span className="text-[11px]">
+                    • Tự động chụp bản sao mỗi ngày lên Supabase (lưu 14 ngày gần nhất).
+                    <br />• Tự động tải file <code>.json</code> về máy Admin định kỳ 7 ngày/lần.
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleCreateSnapshotNow}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
+                  >
+                    <Cloud size={13} /> Chụp bản lưu ngay
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleManualBackup}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold"
+                  >
+                    <Download size={13} /> Tải file về máy
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => backupFileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-white font-semibold"
+                  >
+                    <Upload size={13} /> Nạp từ file
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <h4 className="font-bold text-slate-700 mb-2">
+                  Các bản tự động sao lưu trên Supabase Cloud ({backupModal.snapshots.length}/14 ngày):
+                </h4>
+                {backupModal.loading ? (
+                  <div className="py-8 text-center text-slate-500">Đang tải danh sách bản sao lưu từ Supabase...</div>
+                ) : backupModal.snapshots.length === 0 ? (
+                  <div className="py-8 text-center text-slate-500 bg-slate-50 rounded-xl border border-slate-200">
+                    Chưa có bản sao lưu tự động nào trên Cloud. Hãy bấm <strong>"Chụp bản lưu ngay"</strong> ở trên.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl overflow-hidden">
+                    {backupModal.snapshots.map(snap => (
+                      <div key={snap.date} className="p-3 bg-white hover:bg-slate-50 flex items-center justify-between gap-3">
+                        <div>
+                          <div className="font-bold text-slate-800 flex items-center gap-2">
+                            <span>Ngày {formatDate(snap.date)}</span>
+                            <span className="text-[10px] font-normal px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              {snap.summary}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-500 mt-0.5">Thời điểm chụp: {snap.createdAt}</div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmDialog({
+                              title: `Khôi phục dữ liệu ngày ${formatDate(snap.date)}`,
+                              message: `Toàn bộ dữ liệu hiện tại sẽ được khôi phục về đúng trạng thái lúc ${snap.createdAt} (${snap.summary}). Bạn có chắc chắn?`,
+                              onConfirm: () => {
+                                const d = snap.data || {};
+                                if (Array.isArray(d.users) && d.users.length > 0) setUsers(d.users);
+                                if (Array.isArray(d.contracts)) setContracts(d.contracts);
+                                if (Array.isArray(d.orders)) setOrders(d.orders);
+                                if (Array.isArray(d.tasks)) setTasks(d.tasks);
+                                if (Array.isArray(d.notifications)) setNotifications(d.notifications);
+                                setConfirmDialog(null);
+                                setBackupModal({ open: false, snapshots: [], loading: false });
+                                showToast(`Đã khôi phục thành công dữ liệu ngày ${formatDate(snap.date)}!`);
+                              }
+                            });
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 font-semibold shrink-0"
+                        >
+                          Khôi phục mốc này
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* CONFIRM DIALOG */}
       {confirmDialog && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
@@ -4011,7 +4269,7 @@ export default function App() {
                 onClick={confirmDialog.onConfirm}
                 className="px-3.5 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-xs text-white font-semibold"
               >
-                Xác nhận xóa
+                Xác nhận
               </button>
             </div>
           </div>
