@@ -5,15 +5,120 @@ import {
   FileDown, CheckCircle2, AlertCircle, Clock, CheckSquare, 
   ChevronLeft, FileDigit, ArrowDownToLine, 
   X, ShieldAlert, Printer, Filter, ArrowUpDown, FolderCheck,
-  ShoppingBag, History, Calendar, ClipboardList, Bell, Send, Check, RotateCcw, RefreshCw, Paperclip
+  ShoppingBag, History, Calendar, ClipboardList, Bell, Send, Check, RotateCcw, RefreshCw, Paperclip,
+  LogOut, Sparkles, Lock, UserCheck
 } from 'lucide-react';
 
 // --- UTILITIES ---
 const getToday = () => new Date().toISOString().split('T')[0];
 
-const formatCurrency = (amount) => {
-  if (amount === undefined || amount === null || isNaN(amount)) return '0 ₫';
-  return new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(amount);
+const CaoSonLogo = ({ className = "w-8 h-8" }) => (
+  <svg viewBox="0 0 200 200" className={`${className} shrink-0 select-none`} xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <clipPath id="inner-circle-clip">
+        <circle cx="100" cy="100" r="66" />
+      </clipPath>
+      <path id="bottom-text-arc" d="M 22,102 A 78,78 0 0,0 178,102" />
+    </defs>
+    {/* Viền ngoài vàng & nền vòng tròn xanh dương */}
+    <circle cx="100" cy="100" r="97" fill="#0022ff" stroke="#facc15" strokeWidth="4" />
+    <circle cx="100" cy="100" r="92" fill="none" stroke="#facc15" strokeWidth="1.5" />
+
+    {/* Ngôi sao vàng phía trên */}
+    <polygon
+      points="100,11 103.5,21.5 114.5,21.5 105.5,28 109,38.5 100,32 91,38.5 94.5,28 85.5,21.5 96.5,21.5"
+      fill="#facc15"
+    />
+
+    {/* Vòng tròn trung tâm */}
+    <g clipPath="url(#inner-circle-clip)">
+      {/* Nửa trên: Mặt trời đỏ */}
+      <rect x="30" y="30" width="140" height="72" fill="#ff0000" />
+      {/* 2 tia vàng chia mặt trời */}
+      <line x1="62" y1="38" x2="100" y2="102" stroke="#facc15" strokeWidth="2.2" />
+      <line x1="138" y1="38" x2="100" y2="102" stroke="#facc15" strokeWidth="2.2" />
+
+      {/* Nửa dưới: Nền xanh ngọc & các tầng bậc khai thác xanh dương */}
+      <rect x="30" y="102" width="140" height="70" fill="#1ac6ff" />
+      <rect x="32" y="102" width="136" height="15" fill="#0022ff" stroke="#facc15" strokeWidth="1.5" />
+      <rect x="46" y="117" width="108" height="15" fill="#0022ff" stroke="#facc15" strokeWidth="1.5" />
+      <rect x="60" y="132" width="80" height="15" fill="#0022ff" stroke="#facc15" strokeWidth="1.5" />
+      <rect x="73" y="147" width="54" height="15" fill="#0022ff" stroke="#facc15" strokeWidth="1.5" />
+      <rect x="85" y="162" width="30" height="10" fill="#0022ff" stroke="#facc15" strokeWidth="1.5" />
+
+      {/* Chữ CS đỏ viền vàng ở trung tâm */}
+      <text
+        x="100"
+        y="141"
+        textAnchor="middle"
+        fontFamily="Arial Black, Impact, sans-serif"
+        fontWeight="900"
+        fontSize="36"
+        fill="#ff0000"
+        stroke="#facc15"
+        strokeWidth="2.2"
+        paintOrder="stroke"
+      >
+        CS
+      </text>
+    </g>
+
+    {/* Viền vàng quanh vòng tròn trung tâm */}
+    <circle cx="100" cy="100" r="66" fill="none" stroke="#facc15" strokeWidth="2.5" />
+
+    {/* Dòng chữ CÔNG TY THAN CAO SƠN uốn cong phía dưới */}
+    <text
+      fill="#facc15"
+      fontFamily="Arial, sans-serif"
+      fontWeight="900"
+      fontSize="14.5"
+      letterSpacing="0.8"
+    >
+      <textPath href="#bottom-text-arc" startOffset="50%" textAnchor="middle">
+        CÔNG TY THAN CAO SƠN
+      </textPath>
+    </text>
+  </svg>
+);
+
+const getVietnameseFullDate = () => {
+  const now = new Date();
+  const days = ['Chủ Nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'];
+  const dayName = days[now.getDay()];
+  const d = String(now.getDate()).padStart(2, '0');
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const y = now.getFullYear();
+  return `${dayName}, ngày ${d}/${m}/${y}`;
+};
+
+const HUMOROUS_WISHES = [
+  "Hôm nay trộm vía hợp đồng chạy mượt như đường cao tốc, chúc {names} chốt đơn không trượt phát nào, cuối tháng ting ting rủng rỉnh!",
+  "Năng lượng hôm nay đạt 200%! Chúc {names} duyệt hồ sơ nhanh như chớp, vật tư về kho đúng hẹn, sếp khen nức nở!",
+  "Cà phê đã pha, việc đã sẵn sàng! Chúc {names} một ngày làm việc vui vẻ, hiệu quả, hồ sơ quyết toán nhẹ tựa lông hồng!",
+  "Dự báo thời tiết hôm nay: Nắng đẹp rạng ngời, rất hợp để {names} hoàn thành xuất sắc KPI và không bị ai giục deadline!",
+  "Chúc {names} hôm nay mắt sáng như sao, soi đâu chuẩn đó, nhập kho vèo vèo, cả ngày cười tươi như hoa!",
+  "Hôm nay là ngày may mắn của {names}: Mọi thủ tục đều thông suốt, đối tác dễ tính, đồng nghiệp yêu thương!",
+  "Gửi vitamin vui vẻ tới {names}! Chúc hai đồng chí công việc trôi chảy, tinh thần phơi phới, hết giờ về đúng boong!"
+];
+
+const getDailyFunnyWish = (usersList) => {
+  const activeUsers = (usersList || []).filter(u => u && u.fullName);
+  if (activeUsers.length === 0) {
+    return "Chúc cả team SMART VẬT TƯ một ngày làm việc tràn đầy năng lượng, vui vẻ và hiệu quả!";
+  }
+  const now = new Date();
+  const daySeed = now.getFullYear() * 1000 + (now.getMonth() + 1) * 40 + now.getDate();
+  const wishTemplate = HUMOROUS_WISHES[daySeed % HUMOROUS_WISHES.length];
+
+  const firstIdx = daySeed % activeUsers.length;
+  const picked = [activeUsers[firstIdx].fullName];
+  if (activeUsers.length > 1 && daySeed % 3 !== 0) {
+    const secondIdx = (daySeed * 7 + 3) % activeUsers.length;
+    if (secondIdx !== firstIdx) {
+      picked.push(activeUsers[secondIdx].fullName);
+    }
+  }
+  return wishTemplate.replace('{names}', picked.join(' & '));
 };
 
 const formatDate = (dateStr) => {
@@ -222,14 +327,6 @@ const getEffectiveTaskStatus = (task) => {
 
 // --- MAIN APPLICATION ---
 export default function App() {
-  // Auto-login as Admin
-  const [currentUser, setCurrentUser] = useState({
-    id: 'admin-1',
-    username: 'admin',
-    fullName: 'Quản trị viên Hệ thống',
-    role: 'ADMIN'
-  });
-
   // Load & Save Users to localStorage
   const [users, setUsers] = useState(() => {
     try {
@@ -242,11 +339,24 @@ export default function App() {
     ];
   });
 
-  useEffect(() => {
+  // Authentication State (Require Login)
+  const [currentUser, setCurrentUser] = useState(() => {
     try {
-      localStorage.setItem('qlhd_users_v1', JSON.stringify(users));
+      const savedSession = localStorage.getItem('smart_vattu_session_v1');
+      if (savedSession) return JSON.parse(savedSession);
     } catch (e) {}
-  }, [users]);
+    return null;
+  });
+
+  const [loginForm, setLoginForm] = useState({ username: '', password: '' });
+  const [loginShowPass, setLoginShowPass] = useState(false);
+  const [loginError, setLoginError] = useState('');
+  const [nowClock, setNowClock] = useState(() => new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }));
+
+  const formatCurrency = (val) => {
+    const num = Number(val) || 0;
+    return num.toLocaleString('vi-VN') + ' ₫';
+  };
 
   // Load & Save Contracts to localStorage
   const [contracts, setContracts] = useState(() => {
@@ -257,13 +367,7 @@ export default function App() {
     return [];
   });
 
-  useEffect(() => {
-    try {
-      localStorage.setItem('qlhd_contracts_v1', JSON.stringify(contracts));
-    } catch (e) {}
-  }, [contracts]);
-
-  // Load & Save Orders to localStorage (Database layer)
+  // Load & Save Orders to localStorage
   const [orders, setOrders] = useState(() => {
     try {
       const saved = localStorage.getItem('qlhd_orders_v1');
@@ -272,30 +376,7 @@ export default function App() {
     return [];
   });
 
-  useEffect(() => {
-    try {
-      localStorage.setItem('qlhd_orders_v1', JSON.stringify(orders));
-    } catch (e) {}
-  }, [orders]);
-
-  // Navigation & Filter States
-  const [view, setView] = useState('dashboard'); // 'dashboard' | 'list' | 'detail' | 'orders' | 'order_detail' | 'users'
-  const [activeContractId, setActiveContractId] = useState(null);
-  const [activeOrderId, setActiveOrderId] = useState(null);
-  const [statusFilter, setStatusFilter] = useState('ALL');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [sortConfig, setSortConfig] = useState({ key: 'signedAt', direction: 'desc' });
-  const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 10;
-
-  // Order Filter & Sort States
-  const [orderSearchQuery, setOrderSearchQuery] = useState('');
-  const [orderStageFilter, setOrderStageFilter] = useState('ALL');
-  const [orderDateFrom, setOrderDateFrom] = useState('');
-  const [orderDateTo, setOrderDateTo] = useState('');
-  const [orderSortConfig, setOrderSortConfig] = useState({ key: 'orderDate', direction: 'desc' });
-
-  // Tasks & Notifications States (Quản lý Giao việc)
+  // Load & Save Tasks & Notifications to localStorage
   const [tasks, setTasks] = useState(() => {
     try {
       const saved = localStorage.getItem('qlhd_tasks_v1');
@@ -304,51 +385,116 @@ export default function App() {
     return [];
   });
 
-  useEffect(() => {
-    try {
-      localStorage.setItem('qlhd_tasks_v1', JSON.stringify(tasks));
-    } catch (e) {}
-  }, [tasks]);
-
   const [notifications, setNotifications] = useState(() => {
     try {
-      const saved = localStorage.getItem('qlhd_notifs_v1');
+      const saved = localStorage.getItem('qlhd_notifications_v1');
       if (saved) return JSON.parse(saved);
     } catch (e) {}
     return [];
   });
 
   useEffect(() => {
-    try {
-      localStorage.setItem('qlhd_notifs_v1', JSON.stringify(notifications));
-    } catch (e) {}
+    try { localStorage.setItem('qlhd_contracts_v1', JSON.stringify(contracts)); } catch (e) {}
+  }, [contracts]);
+
+  useEffect(() => {
+    try { localStorage.setItem('qlhd_orders_v1', JSON.stringify(orders)); } catch (e) {}
+  }, [orders]);
+
+  useEffect(() => {
+    try { localStorage.setItem('qlhd_tasks_v1', JSON.stringify(tasks)); } catch (e) {}
+  }, [tasks]);
+
+  useEffect(() => {
+    try { localStorage.setItem('qlhd_notifications_v1', JSON.stringify(notifications)); } catch (e) {}
   }, [notifications]);
 
+  // Navigation & Filtering State
+  const [view, setView] = useState('dashboard');
+  const [activeContractId, setActiveContractId] = useState(null);
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortConfig, setSortConfig] = useState({ key: 'signedAt', direction: 'desc' });
+  const [currentPage, setCurrentPage] = useState(1);
+  const itemsPerPage = 10;
+
+  // Orders View State
+  const [activeOrderId, setActiveOrderId] = useState(null);
+  const [orderSearchQuery, setOrderSearchQuery] = useState('');
+  const [orderStageFilter, setOrderStageFilter] = useState('ALL');
+  const [orderDateFrom, setOrderDateFrom] = useState('');
+  const [orderDateTo, setOrderDateTo] = useState('');
+  const [orderSortConfig, setOrderSortConfig] = useState({ key: 'orderDate', direction: 'desc' });
+  const [orderModal, setOrderModal] = useState({ open: false, data: null, errors: {} });
+
+  // Tasks View State
   const [activeTaskId, setActiveTaskId] = useState(null);
   const [taskTab, setTaskTab] = useState('ALL');
   const [taskStatusFilter, setTaskStatusFilter] = useState('ALL');
   const [taskSearchQuery, setTaskSearchQuery] = useState('');
   const [notifOpen, setNotifOpen] = useState(false);
-
-  // Modals & Notifications
-  const [toast, setToast] = useState(null);
-  const [confirmDialog, setConfirmDialog] = useState(null);
-  const [contractModal, setContractModal] = useState({ open: false, data: null });
-  const [importModal, setImportModal] = useState({ open: false, data: null });
-  const [settlementModal, setSettlementModal] = useState({ open: false, data: null });
-  const [userModal, setUserModal] = useState({ open: false, data: null });
-  const [passwordModal, setPasswordModal] = useState({ open: false, targetUser: null, oldPassword: '', newPassword: '', confirmPassword: '' });
-  const [visiblePasswords, setVisiblePasswords] = useState({});
-  const [modalShowPassword, setModalShowPassword] = useState(false);
-  const [orderModal, setOrderModal] = useState({ open: false, data: null, errors: {} });
   const [taskModal, setTaskModal] = useState({ open: false, data: null });
   const [subtaskUpdateModal, setSubtaskUpdateModal] = useState({ open: false, taskId: null, subtask: null });
   const [reviewModal, setReviewModal] = useState({ open: false, taskId: null, subtask: null, action: 'APPROVED', note: '' });
   const [transferModal, setTransferModal] = useState({ open: false, taskId: null, subtask: null, toUserId: '', reason: '' });
 
+  // Modals & Toast State
+  const [contractModal, setContractModal] = useState({ open: false, data: null });
+  const [importModal, setImportModal] = useState({ open: false, data: null });
+  const [settlementModal, setSettlementModal] = useState({ open: false, data: null });
+  const [userModal, setUserModal] = useState({ open: false, data: null });
+  const [visiblePasswords, setVisiblePasswords] = useState({});
+  const [modalShowPassword, setModalShowPassword] = useState(false);
+  const [passwordModal, setPasswordModal] = useState({
+    open: false,
+    targetUser: null,
+    oldPassword: '',
+    newPassword: '',
+    confirmPassword: ''
+  });
+  const [confirmDialog, setConfirmDialog] = useState(null);
+  const [toast, setToast] = useState(null);
+
   const showToast = (message, type = 'success') => {
     setToast({ message, type });
-    setTimeout(() => setToast(null), 3500);
+    setTimeout(() => setToast(null), 3200);
+  };
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('qlhd_users_v1', JSON.stringify(users));
+    } catch (e) {}
+  }, [users]);
+
+  useEffect(() => {
+    try {
+      if (currentUser) {
+        localStorage.setItem('smart_vattu_session_v1', JSON.stringify(currentUser));
+      } else {
+        localStorage.removeItem('smart_vattu_session_v1');
+      }
+    } catch (e) {}
+  }, [currentUser]);
+
+  const handleLoginSubmit = (e) => {
+    e.preventDefault();
+    const uName = loginForm.username.trim().toLowerCase();
+    const uPass = loginForm.password;
+    const matched = users.find(u => u.username.toLowerCase() === uName && u.password === uPass);
+    if (!matched) {
+      setLoginError('Tên đăng nhập hoặc mật khẩu không chính xác!');
+      return;
+    }
+    setLoginError('');
+    setCurrentUser(matched);
+    setLoginForm({ username: '', password: '' });
+    showToast(`Chào mừng ${matched.fullName} đến với SMART VẬT TƯ!`);
+  };
+
+  const handleLogout = () => {
+    setCurrentUser(null);
+    setView('dashboard');
+    showToast('Đã đăng xuất khỏi hệ thống!', 'info');
   };
 
   // --- PUSH NOTIFICATION & SYSTEM NOTIFICATION ---
@@ -404,7 +550,7 @@ export default function App() {
         assigneeId: uid,
         assigneeName: u ? u.fullName : uid,
         status: 'NEW',
-        progress: 0,
+        completedDate: '',
         resultNote: '',
         fileName: '',
         reviewNote: '',
@@ -460,7 +606,7 @@ export default function App() {
     const nowStr = new Date().toLocaleString('vi-VN');
     const targetTask = tasks.find(t => t.id === taskId);
     const nextStatus = submitForApproval ? 'PENDING_APPROVAL' : 'IN_PROGRESS';
-    const nextProgress = submitForApproval ? 100 : Number(subtaskData.progress || 0);
+    const nextCompletedDate = subtaskData.completedDate || (submitForApproval ? getToday() : '');
 
     setTasks(prev => prev.map(t => {
       if (t.id !== taskId) return t;
@@ -469,7 +615,7 @@ export default function App() {
         subtasks: t.subtasks.map(st => st.id === subtaskData.id ? {
           ...st,
           status: nextStatus,
-          progress: nextProgress,
+          completedDate: nextCompletedDate,
           resultNote: subtaskData.resultNote,
           fileName: subtaskData.fileName,
           updatedAt: nowStr
@@ -480,8 +626,8 @@ export default function App() {
             at: nowStr,
             actor: currentUser.fullName,
             action: submitForApproval
-              ? `Gửi kết quả hoàn thành để chờ duyệt (100%)`
-              : `Cập nhật tiến độ thực hiện: ${nextProgress}%`
+              ? `Gửi kết quả hoàn thành để chờ duyệt (Ngày hoàn thành: ${formatDate(nextCompletedDate)})`
+              : `Cập nhật tiến độ thực hiện${nextCompletedDate ? ` (Ngày hoàn thành: ${formatDate(nextCompletedDate)})` : ''}`
           },
           ...t.history
         ]
@@ -498,7 +644,7 @@ export default function App() {
       );
       showToast('Đã gửi kết quả hoàn thành cho quản lý duyệt!');
     } else {
-      showToast('Đã cập nhật tiến độ công việc!');
+      showToast('Đã cập nhật nội dung công việc!');
     }
     setSubtaskUpdateModal({ open: false, taskId: null, subtask: null });
   };
@@ -516,7 +662,7 @@ export default function App() {
         subtasks: t.subtasks.map(st => st.id === subtask.id ? {
           ...st,
           status: action,
-          progress: action === 'APPROVED' ? 100 : Math.min(90, st.progress || 50),
+          completedDate: action === 'APPROVED' ? (st.completedDate || getToday()) : st.completedDate,
           reviewNote: note,
           updatedAt: nowStr
         } : st),
@@ -571,7 +717,7 @@ export default function App() {
         assigneeId: toUserId,
         assigneeName: targetUser?.fullName || toUserId,
         status: 'NEW',
-        progress: 0,
+        completedDate: '',
         resultNote: '',
         fileName: '',
         reviewNote: '',
@@ -1053,121 +1199,209 @@ export default function App() {
     });
   };
 
+  const dailyFunnyWish = useMemo(() => getDailyFunnyWish(users), [users]);
+  const vietnameseDateText = useMemo(() => getVietnameseFullDate(), []);
+
+  // --- LOGIN SCREEN ---
+  if (!currentUser) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4 relative overflow-hidden">
+        {/* Ambient Glow Background */}
+        <div className="absolute -top-32 -left-32 w-96 h-96 bg-blue-600/20 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute -bottom-32 -right-32 w-96 h-96 bg-emerald-600/15 rounded-full blur-3xl pointer-events-none" />
+
+        <div className="w-full max-w-md bg-slate-900/90 backdrop-blur-xl border border-slate-800 rounded-3xl shadow-2xl p-6 sm:p-8 space-y-6 relative z-10">
+          <div className="text-center space-y-2">
+            <div className="w-16 h-16 mx-auto flex items-center justify-center drop-shadow-[0_4px_12px_rgba(37,99,235,0.4)]">
+              <CaoSonLogo className="w-16 h-16" />
+            </div>
+            <h1 className="text-2xl font-extrabold tracking-tight bg-gradient-to-r from-blue-400 via-sky-300 to-emerald-400 bg-clip-text text-transparent">
+              SMART VẬT TƯ
+            </h1>
+            <p className="text-xs text-slate-400">
+              {vietnameseDateText} • {nowClock}
+            </p>
+            <div className="mt-2 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-[11px] text-emerald-300">
+              <Sparkles size={13} className="text-amber-400 shrink-0" />
+              <span>Chúc bạn một ngày làm việc vui vẻ, hiệu quả!</span>
+            </div>
+          </div>
+
+          <form onSubmit={handleLoginSubmit} className="space-y-4 text-xs">
+            <div>
+              <label className="block text-slate-300 font-medium mb-1.5">Tên đăng nhập</label>
+              <div className="relative">
+                <UserCheck size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500" />
+                <input
+                  required
+                  type="text"
+                  autoFocus
+                  placeholder="Nhập tên tài khoản (VD: admin)"
+                  value={loginForm.username}
+                  onChange={(e) => { setLoginForm({ ...loginForm, username: e.target.value }); setLoginError(''); }}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-10 pr-3.5 py-2.5 text-slate-100 font-mono focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-slate-300 font-medium mb-1.5">Mật khẩu</label>
+              <div className="relative">
+                <Lock size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500" />
+                <input
+                  required
+                  type={loginShowPass ? 'text' : 'password'}
+                  placeholder="Nhập mật khẩu"
+                  value={loginForm.password}
+                  onChange={(e) => { setLoginForm({ ...loginForm, password: e.target.value }); setLoginError(''); }}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-10 pr-10 py-2.5 text-slate-100 font-mono focus:border-blue-500 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setLoginShowPass(!loginShowPass)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200"
+                >
+                  {loginShowPass ? <EyeOff size={15} /> : <Eye size={15} />}
+                </button>
+              </div>
+            </div>
+
+            {loginError && (
+              <div className="p-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-[11px] text-center">
+                {loginError}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              className="w-full py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-semibold text-xs shadow-lg shadow-blue-600/25 transition-all active:scale-[0.99]"
+            >
+              Đăng nhập hệ thống
+            </button>
+          </form>
+
+          <div className="pt-3 border-t border-slate-800/80 text-center text-[11px] text-slate-500">
+            Hệ thống Quản lý Đơn hàng, Hợp đồng &amp; Giao việc Vật tư
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex h-screen bg-slate-950 text-slate-100 font-sans overflow-hidden select-none sm:select-auto">
       {/* SIDEBAR THU GỌN */}
-      <aside className="w-16 md:w-52 bg-slate-900 border-r border-slate-800 flex flex-col justify-between shrink-0 transition-all print:hidden">
+      <aside className="w-16 md:w-56 bg-slate-900/95 border-r border-slate-800 flex flex-col justify-between shrink-0 transition-all print:hidden">
         <div>
-          <div className="h-14 flex items-center justify-center md:justify-start md:px-4 border-b border-slate-800 gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-blue-600 flex items-center justify-center text-white font-bold shadow-lg shadow-blue-500/20 shrink-0">
-              <FileDigit size={18} />
+          <div className="h-14 flex items-center justify-center md:justify-start md:px-4 border-b border-slate-800 gap-2.5 bg-gradient-to-r from-blue-950/40 to-transparent">
+            <div className="w-9 h-9 flex items-center justify-center shrink-0 drop-shadow">
+              <CaoSonLogo className="w-9 h-9" />
             </div>
-            <span className="font-bold text-sm tracking-tight hidden md:block truncate text-blue-50">SMART VẬT TƯ</span>
+            <div className="hidden md:block overflow-hidden">
+              <span className="font-extrabold text-sm tracking-tight block truncate bg-gradient-to-r from-blue-300 to-emerald-300 bg-clip-text text-transparent">
+                SMART VẬT TƯ
+              </span>
+              <span className="text-[10px] text-slate-500 block truncate">Quản lý &amp; Điều hành</span>
+            </div>
           </div>
 
-          <nav className="p-2 space-y-1 mt-2">
+          <nav className="p-2 space-y-1">
             <button
-              onClick={() => { setView('dashboard'); setStatusFilter('ALL'); }}
-              className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition-all ${
-                view === 'dashboard' ? 'bg-blue-600/15 text-blue-400 border border-blue-500/20' : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
+              onClick={() => setView('dashboard')}
+              className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition-colors ${
+                view === 'dashboard' ? 'bg-blue-600/15 text-blue-400 border border-blue-500/25' : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
               }`}
-              title="Tổng quan"
             >
-              <Home size={18} className="shrink-0" />
-              <span className="hidden md:block">Tổng quan</span>
+              <Home size={16} className="shrink-0" />
+              <span className="hidden md:inline truncate">Tổng quan</span>
             </button>
 
             <button
-              onClick={() => { setView('orders'); }}
-              className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition-all ${
-                view === 'orders' || view === 'order_detail' ? 'bg-blue-600/15 text-blue-400 border border-blue-500/20' : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
+              onClick={() => setView('orders')}
+              className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition-colors ${
+                view === 'orders' || view === 'order_detail' ? 'bg-blue-600/15 text-blue-400 border border-blue-500/25' : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
               }`}
-              title="Theo dõi tiến độ đơn hàng"
             >
-              <ShoppingBag size={18} className="shrink-0" />
-              <span className="hidden md:block">Đơn hàng ({visibleOrders.length})</span>
+              <ShoppingBag size={16} className="shrink-0" />
+              <span className="hidden md:inline truncate">Đơn hàng ({visibleOrders.length})</span>
             </button>
 
             <button
-              onClick={() => { setView('list'); setStatusFilter('ALL'); }}
-              className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition-all ${
-                view === 'list' || view === 'detail' ? 'bg-blue-600/15 text-blue-400 border border-blue-500/20' : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
+              onClick={() => setView('list')}
+              className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition-colors ${
+                view === 'list' || view === 'detail' ? 'bg-blue-600/15 text-blue-400 border border-blue-500/25' : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
               }`}
-              title="Danh sách hợp đồng"
             >
-              <FileText size={18} className="shrink-0" />
-              <span className="hidden md:block">Hợp đồng ({contracts.length})</span>
+              <FileText size={16} className="shrink-0" />
+              <span className="hidden md:inline truncate">Hợp đồng ({contracts.length})</span>
             </button>
 
             <button
-              onClick={() => { setView('tasks'); setActiveTaskId(null); }}
-              className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition-all ${
-                view === 'tasks' ? 'bg-blue-600/15 text-blue-400 border border-blue-500/20' : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
+              onClick={() => { setActiveTaskId(null); setView('tasks'); }}
+              className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition-colors ${
+                view === 'tasks' ? 'bg-blue-600/15 text-blue-400 border border-blue-500/25' : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
               }`}
-              title="Quản lý giao việc"
             >
-              <ClipboardList size={18} className="shrink-0" />
-              <span className="hidden md:block">Giao việc ({tasks.length})</span>
+              <ClipboardList size={16} className="shrink-0" />
+              <span className="hidden md:inline truncate">Giao việc ({tasks.length})</span>
             </button>
 
             {currentUser?.role === 'ADMIN' && (
               <button
                 onClick={() => setView('users')}
-                className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition-all ${
-                  view === 'users' ? 'bg-blue-600/15 text-blue-400 border border-blue-500/20' : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
+                className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-medium transition-colors ${
+                  view === 'users' ? 'bg-blue-600/15 text-blue-400 border border-blue-500/25' : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
                 }`}
-                title="Quản lý tài khoản"
               >
-                <Users size={18} className="shrink-0" />
-                <span className="hidden md:block">Tài khoản</span>
+                <Users size={16} className="shrink-0" />
+                <span className="hidden md:inline truncate">Tài khoản</span>
               </button>
             )}
           </nav>
         </div>
 
-        {/* User Switcher / Profile */}
+        {/* User Profile & Logout */}
         <div className="p-2 border-t border-slate-800 space-y-1.5">
           <div className="p-2 rounded-xl bg-slate-800/50 border border-slate-700/50 flex items-center gap-2.5">
-            <div className="w-7 h-7 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center justify-center text-xs font-bold shrink-0">
+            <div className="w-7 h-7 rounded-full bg-gradient-to-br from-emerald-500/30 to-blue-500/30 text-emerald-300 border border-emerald-500/30 flex items-center justify-center text-xs font-bold shrink-0">
               {currentUser?.username?.charAt(0).toUpperCase()}
             </div>
             <div className="hidden md:block overflow-hidden flex-1">
-              <div className="text-xs font-medium text-slate-200 truncate">{currentUser?.fullName}</div>
-              <select
-                value={currentUser?.id}
-                onChange={(e) => {
-                  const found = users.find(u => u.id === e.target.value);
-                  if (found) {
-                    setCurrentUser(found);
-                    showToast(`Đã chuyển sang tài khoản: ${found.fullName}`);
-                  }
-                }}
-                className="mt-0.5 w-full bg-slate-900 text-[10px] text-slate-400 border border-slate-700 rounded px-1 py-0.5 focus:outline-none"
-              >
-                {users.map(u => (
-                  <option key={u.id} value={u.id}>{u.username} ({u.role})</option>
-                ))}
-              </select>
+              <div className="text-xs font-semibold text-slate-200 truncate">{currentUser?.fullName}</div>
+              <div className="text-[10px] text-slate-400 truncate font-mono">
+                @{currentUser?.username} • {currentUser?.role === 'ADMIN' ? 'Quản trị' : 'Nhân viên'}
+              </div>
             </div>
           </div>
 
-          <button
-            onClick={() => {
-              const latestMe = users.find(u => u.id === currentUser?.id) || currentUser;
-              setPasswordModal({
-                open: true,
-                targetUser: latestMe,
-                oldPassword: '',
-                newPassword: '',
-                confirmPassword: ''
-              });
-            }}
-            className="w-full flex items-center justify-center md:justify-start gap-2 px-3 py-2 rounded-xl bg-slate-800/60 hover:bg-slate-800 border border-slate-700/60 text-xs text-slate-300 hover:text-amber-400 transition-colors"
-            title="Đổi mật khẩu cá nhân"
-          >
-            <KeyRound size={14} className="shrink-0 text-amber-400" />
-            <span className="hidden md:block truncate">Đổi mật khẩu</span>
-          </button>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5">
+            <button
+              onClick={() => {
+                const latestMe = users.find(u => u.id === currentUser?.id) || currentUser;
+                setPasswordModal({
+                  open: true,
+                  targetUser: latestMe,
+                  oldPassword: '',
+                  newPassword: '',
+                  confirmPassword: ''
+                });
+              }}
+              className="flex items-center justify-center gap-1.5 px-2 py-2 rounded-xl bg-slate-800/60 hover:bg-slate-800 border border-slate-700/60 text-[11px] text-slate-300 hover:text-amber-400 transition-colors"
+              title="Đổi mật khẩu cá nhân"
+            >
+              <KeyRound size={13} className="shrink-0 text-amber-400" />
+              <span className="hidden md:inline truncate">Đổi MK</span>
+            </button>
+
+            <button
+              onClick={handleLogout}
+              className="flex items-center justify-center gap-1.5 px-2 py-2 rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/25 text-[11px] text-red-400 transition-colors"
+              title="Đăng xuất tài khoản"
+            >
+              <LogOut size={13} className="shrink-0" />
+              <span className="hidden md:inline truncate">Đăng xuất</span>
+            </button>
+          </div>
         </div>
       </aside>
 
@@ -1175,8 +1409,8 @@ export default function App() {
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         {/* TOPBAR */}
         <header className="h-14 bg-slate-900/80 backdrop-blur-md border-b border-slate-800 px-4 flex items-center justify-between shrink-0 print:hidden">
-          <div className="flex items-center gap-3">
-            <h1 className="text-sm font-semibold text-slate-100">
+          <div className="flex items-center gap-3 min-w-0">
+            <h1 className="text-sm font-semibold text-slate-100 truncate">
               {view === 'dashboard' && 'Bảng điều khiển Tổng quan'}
               {view === 'list' && 'Danh sách Hợp đồng Mua sắm'}
               {view === 'detail' && 'Chi tiết Hợp đồng'}
@@ -1185,6 +1419,10 @@ export default function App() {
               {view === 'tasks' && 'Quản lý Giao việc & Tiến độ'}
               {view === 'users' && 'Phân quyền & Tài khoản'}
             </h1>
+            <span className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-800/80 border border-slate-700/60 text-[11px] text-slate-300 shrink-0">
+              <Calendar size={12} className="text-blue-400" />
+              <span>{vietnameseDateText} • {nowClock}</span>
+            </span>
           </div>
 
           <div className="flex items-center gap-2">
@@ -1293,6 +1531,36 @@ export default function App() {
 
         {/* WORKSPACE */}
         <main className="flex-1 overflow-auto p-3 md:p-4">
+          {/* BANNER CHÀO MỪNG, NGÀY THÁNG THỰC TẾ & LỜI CHÚC HÀI HƯỚC MỖI NGÀY */}
+          <div className="max-w-7xl mx-auto mb-4 bg-gradient-to-r from-blue-950/70 via-slate-900 to-emerald-950/60 border border-blue-500/25 rounded-2xl p-3.5 sm:p-4 shadow-lg print:hidden">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-extrabold tracking-wide px-2.5 py-0.5 rounded-lg bg-blue-600/20 text-blue-300 border border-blue-500/30">
+                    SMART VẬT TƯ
+                  </span>
+                  <span className="text-xs text-slate-300 font-medium flex items-center gap-1">
+                    <Calendar size={13} className="text-emerald-400" />
+                    {vietnameseDateText} ({nowClock})
+                  </span>
+                </div>
+                <p className="text-xs sm:text-sm font-medium text-slate-100">
+                  Xin chào <span className="text-blue-300 font-semibold">{currentUser.fullName}</span>! Chúc bạn một ngày làm việc vui vẻ, tràn đầy năng lượng và hiệu quả!
+                </p>
+              </div>
+
+              <div className="bg-slate-950/70 border border-amber-500/25 rounded-xl px-3.5 py-2.5 flex items-start gap-2.5 lg:max-w-xl">
+                <Sparkles size={16} className="text-amber-400 shrink-0 mt-0.5 animate-pulse" />
+                <div className="text-xs leading-relaxed">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400 block">
+                    Góc vui vẻ hôm nay
+                  </span>
+                  <span className="text-slate-200">{dailyFunnyWish}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
           {/* VIEW 1: DASHBOARD (6 THẺ THỐNG KÊ HỢP ĐỒNG & TỔNG QUAN GIAO VIỆC) */}
           {view === 'dashboard' && (
             <div className="space-y-5 max-w-7xl mx-auto pb-6">
@@ -1432,7 +1700,7 @@ export default function App() {
                           <th className="px-4 py-2.5">Tiêu đề công việc</th>
                           <th className="px-4 py-2.5">Nhân viên thực hiện</th>
                           <th className="px-4 py-2.5 w-32">Hạn hoàn thành</th>
-                          <th className="px-4 py-2.5 w-32">Tiến độ</th>
+                          <th className="px-4 py-2.5 w-32">Ngày hoàn thành</th>
                           <th className="px-4 py-2.5 w-36">Trạng thái</th>
                         </tr>
                       </thead>
@@ -1441,9 +1709,8 @@ export default function App() {
                           const overallKey = getEffectiveTaskStatus(task);
                           const meta = TASK_STATUS_META[overallKey] || TASK_STATUS_META.NEW;
                           const activeSubs = (task.subtasks || []).filter(s => s.status !== 'TRANSFERRED');
-                          const avgProgress = activeSubs.length > 0
-                            ? Math.round(activeSubs.reduce((sum, s) => sum + Number(s.progress || 0), 0) / activeSubs.length)
-                            : 0;
+                          const completedDates = activeSubs.map(s => s.completedDate).filter(Boolean).sort();
+                          const latestCompletedDate = completedDates.length > 0 ? completedDates[completedDates.length - 1] : '';
                           const isOverdue = overallKey === 'OVERDUE';
 
                           return (
@@ -1462,16 +1729,8 @@ export default function App() {
                                   {formatDate(task.dueDate)}
                                 </span>
                               </td>
-                              <td className="px-4 py-2.5">
-                                <div className="flex items-center gap-2">
-                                  <div className="flex-1 bg-slate-800 rounded-full h-1.5 overflow-hidden">
-                                    <div
-                                      className={`h-full rounded-full ${overallKey === 'COMPLETED' ? 'bg-emerald-500' : 'bg-blue-500'}`}
-                                      style={{ width: `${avgProgress}%` }}
-                                    />
-                                  </div>
-                                  <span className="text-[10px] text-slate-400 font-mono">{avgProgress}%</span>
-                                </div>
+                              <td className="px-4 py-2.5 text-emerald-400 font-medium">
+                                {latestCompletedDate ? formatDate(latestCompletedDate) : '---'}
                               </td>
                               <td className="px-4 py-2.5">
                                 <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium border ${meta.color}`}>
@@ -2360,7 +2619,7 @@ export default function App() {
                         <th className="px-4 py-3">Tiêu đề công việc</th>
                         <th className="px-4 py-3">Nhân viên thực hiện</th>
                         <th className="px-4 py-3 w-36">Thời hạn</th>
-                        <th className="px-4 py-3 w-36">Tiến độ chung</th>
+                        <th className="px-4 py-3 w-36">Ngày hoàn thành</th>
                         <th className="px-4 py-3 w-40">Trạng thái</th>
                         <th className="px-4 py-3 text-center w-20">Chi tiết</th>
                       </tr>
@@ -2370,9 +2629,8 @@ export default function App() {
                         const overallKey = getEffectiveTaskStatus(task);
                         const meta = TASK_STATUS_META[overallKey] || TASK_STATUS_META.NEW;
                         const activeSubs = (task.subtasks || []).filter(s => s.status !== 'TRANSFERRED');
-                        const avgProgress = activeSubs.length > 0
-                          ? Math.round(activeSubs.reduce((sum, s) => sum + Number(s.progress || 0), 0) / activeSubs.length)
-                          : 0;
+                        const completedDates = activeSubs.map(s => s.completedDate).filter(Boolean).sort();
+                        const latestCompletedDate = completedDates.length > 0 ? completedDates[completedDates.length - 1] : '';
                         const isOverdue = overallKey === 'OVERDUE';
 
                         return (
@@ -2395,16 +2653,8 @@ export default function App() {
                                 Hạn: {formatDate(task.dueDate)}
                               </div>
                             </td>
-                            <td className="px-4 py-3">
-                              <div className="flex items-center gap-2">
-                                <div className="flex-1 bg-slate-800 rounded-full h-1.5 overflow-hidden">
-                                  <div
-                                    className={`h-full rounded-full ${overallKey === 'COMPLETED' ? 'bg-emerald-500' : 'bg-blue-500'}`}
-                                    style={{ width: `${avgProgress}%` }}
-                                  />
-                                </div>
-                                <span className="text-[11px] font-mono text-slate-300">{avgProgress}%</span>
-                              </div>
+                            <td className="px-4 py-3 text-emerald-400 font-medium">
+                              {latestCompletedDate ? formatDate(latestCompletedDate) : '---'}
                             </td>
                             <td className="px-4 py-3">
                               <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium border ${meta.color}`}>
@@ -2515,7 +2765,7 @@ export default function App() {
                                 </span>
                               </div>
                               <div className="text-[11px] text-slate-500 mt-1">
-                                Tiến độ: <strong className="text-emerald-400">{st.progress}%</strong> • Cập nhật lần cuối: {st.updatedAt}
+                                Ngày hoàn thành: <strong className="text-emerald-400">{st.completedDate ? formatDate(st.completedDate) : 'Chưa hoàn thành'}</strong> • Cập nhật lần cuối: {st.updatedAt}
                               </div>
                             </div>
 
@@ -2534,7 +2784,7 @@ export default function App() {
                                   onClick={() => setSubtaskUpdateModal({
                                     open: true,
                                     taskId: activeTask.id,
-                                    subtask: { ...st }
+                                    subtask: { ...st, completedDate: st.completedDate || getToday() }
                                   })}
                                   className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium"
                                 >
@@ -2755,26 +3005,20 @@ export default function App() {
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl">
             <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-100">Cập nhật tiến độ & Gửi kết quả</h3>
+              <h3 className="text-sm font-semibold text-slate-100">Cập nhật & Gửi kết quả công việc</h3>
               <button onClick={() => setSubtaskUpdateModal({ open: false, taskId: null, subtask: null })} className="text-slate-400 hover:text-slate-200"><X size={18} /></button>
             </div>
             <div className="p-5 space-y-3 text-xs">
               <div>
-                <div className="flex justify-between mb-1">
-                  <span className="text-slate-400">Tiến độ hoàn thành (%)</span>
-                  <span className="text-emerald-400 font-bold">{subtaskUpdateModal.subtask.progress}%</span>
-                </div>
+                <label className="block text-slate-400 mb-1">Ngày hoàn thành *</label>
                 <input
-                  type="range"
-                  min="0"
-                  max="100"
-                  step="5"
-                  value={subtaskUpdateModal.subtask.progress}
+                  type="date"
+                  value={subtaskUpdateModal.subtask.completedDate || ''}
                   onChange={e => setSubtaskUpdateModal({
                     ...subtaskUpdateModal,
-                    subtask: { ...subtaskUpdateModal.subtask, progress: Number(e.target.value) }
+                    subtask: { ...subtaskUpdateModal.subtask, completedDate: e.target.value }
                   })}
-                  className="w-full accent-blue-500"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 focus:border-blue-500 focus:outline-none"
                 />
               </div>
 
@@ -2818,7 +3062,7 @@ export default function App() {
                   onClick={() => handleSaveSubtaskProgress(subtaskUpdateModal.taskId, subtaskUpdateModal.subtask, false)}
                   className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium"
                 >
-                  Lưu tiến độ
+                  Lưu cập nhật
                 </button>
                 <button
                   type="button"
