@@ -90,6 +90,36 @@ const normalizeDriveUrl = (url) => {
   return /^https?:\/\//i.test(clean) ? clean : `https://${clean}`;
 };
 
+// Tính toán chi tiết tiền hàng & thuế VAT (hỗ trợ 8%, 10%, 5%, 0% và Hỗn hợp 8% & 10%)
+const getVatBreakdown = (item) => {
+  const base = Number(item?.totalValue ?? item?.value ?? 0) || 0;
+  const rateRaw = item?.vatRate !== undefined && item?.vatRate !== null ? String(item.vatRate) : '8';
+  if (rateRaw === 'MIXED') {
+    const v8 = Number(item?.vat8Amount) || 0;
+    const v10 = Number(item?.vat10Amount) || 0;
+    const totalVat = v8 + v10;
+    return { base, rate: 'MIXED', vat8: v8, vat10: v10, totalVat, grandTotal: base + totalVat };
+  }
+  const rateNum = Number(rateRaw);
+  const safeRate = Number.isFinite(rateNum) ? rateNum : 8;
+  const storedVat = item?.vatAmount !== undefined && item?.vatAmount !== '' && item?.vatAmount !== null
+    ? Number(item.vatAmount)
+    : Math.round(base * safeRate / 100);
+  return {
+    base,
+    rate: String(safeRate),
+    vat8: safeRate === 8 ? storedVat : 0,
+    vat10: safeRate === 10 ? storedVat : 0,
+    totalVat: storedVat,
+    grandTotal: base + storedVat
+  };
+};
+
+const formatNumberPlain = (val) => {
+  const num = Number(val) || 0;
+  return Math.round(num).toLocaleString('vi-VN');
+};
+
 const CaoSonLogo = ({ className = "w-8 h-8" }) => (
   <svg viewBox="0 0 200 200" className={`${className} shrink-0 select-none`} xmlns="http://www.w3.org/2000/svg">
     <defs>
@@ -330,9 +360,18 @@ const calculateStatus = (contract) => {
     };
   }
 
-  // 3. Cần thanh lý (Đã quá hạn HĐ nhưng chưa nhập đủ giá trị và chưa quyết toán)
+  // 3. Quá hạn HĐ: phân tách "Chưa thực hiện" (chưa có đợt nhập nào) & "Cần thanh lý" (đã nhập dở dang)
   if (contract.expiresAt && diffDays(today, contract.expiresAt) > 0) {
     const expiredDays = diffDays(today, contract.expiresAt);
+    if (imports.length === 0) {
+      return {
+        key: 'NOT_EXECUTED',
+        label: `Chưa thực hiện (quá ${expiredDays} ngày)`,
+        color: 'bg-slate-100 text-slate-700 border-slate-300',
+        dot: 'bg-slate-500',
+        icon: '⚪'
+      };
+    }
     return {
       key: 'NEED_LIQUIDATION',
       label: `Cần thanh lý (quá ${expiredDays} ngày)`,
@@ -641,6 +680,15 @@ export default function App() {
   const [contractModal, setContractModal] = useState({ open: false, data: null });
   const [importModal, setImportModal] = useState({ open: false, data: null });
   const [settlementModal, setSettlementModal] = useState({ open: false, data: null });
+  const [settlementPrintModal, setSettlementPrintModal] = useState({
+    open: false,
+    contract: null,
+    docType: 'SETTLEMENT_CERT', // SETTLEMENT_CERT | CONTRACT_SUMMARY
+    includeAppendix: true,
+    signerManager: 'Nguyễn Ánh Dương',
+    signerCreator: '',
+    progressComment: 'Nhà cung cấp giao hàng đảm bảo đúng tiến độ theo yêu cầu của Công ty.'
+  });
   const [userModal, setUserModal] = useState({ open: false, data: null });
   const [visiblePasswords, setVisiblePasswords] = useState({});
   const [modalShowPassword, setModalShowPassword] = useState(false);
@@ -820,6 +868,7 @@ export default function App() {
       showToast(res.reason || 'Không thể gửi lên Google Drive!', 'error');
     }
   };
+
   // Tự động đẩy bản sao lưu lên Google Drive mỗi ngày nếu Admin đã gắn link Apps Script hợp lệ
   useEffect(() => {
     const cleanUrl = driveWebhookUrl.trim();
@@ -1176,6 +1225,7 @@ export default function App() {
       IN_PROGRESS: 0,
       NEED_SETTLEMENT: 0,
       NEED_LIQUIDATION: 0,
+      NOT_EXECUTED: 0,
       EXPIRING_SOON: 0,
       SETTLED: 0
     };
@@ -1270,9 +1320,14 @@ export default function App() {
   // --- CRUD HANDLERS: CONTRACT ---
   const handleSaveContract = (formData) => {
     const assignedUser = users.find(u => u.id === formData.assignedTo);
+    const vb = getVatBreakdown(formData);
     const contractPayload = {
       ...formData,
-      manager: assignedUser ? assignedUser.fullName : (formData.manager || '')
+      manager: assignedUser ? assignedUser.fullName : (formData.manager || ''),
+      vatRate: vb.rate,
+      vatAmount: String(vb.totalVat),
+      vat8Amount: vb.rate === 'MIXED' ? String(vb.vat8) : '',
+      vat10Amount: vb.rate === 'MIXED' ? String(vb.vat10) : ''
     };
 
     if (formData.id) {
@@ -1307,14 +1362,22 @@ export default function App() {
 
   // --- CRUD HANDLERS: IMPORTS ---
   const handleSaveImport = (importData) => {
+    const vb = getVatBreakdown(importData);
+    const impPayload = {
+      ...importData,
+      vatRate: vb.rate,
+      vatAmount: String(vb.totalVat),
+      vat8Amount: vb.rate === 'MIXED' ? String(vb.vat8) : '',
+      vat10Amount: vb.rate === 'MIXED' ? String(vb.vat10) : ''
+    };
     setContracts(prev => prev.map(c => {
       if (c.id !== activeContractId) return c;
       const existingImports = c.imports || [];
       let updatedImports;
-      if (importData.id) {
-        updatedImports = existingImports.map(imp => imp.id === importData.id ? importData : imp);
+      if (impPayload.id) {
+        updatedImports = existingImports.map(imp => imp.id === impPayload.id ? impPayload : imp);
       } else {
-        updatedImports = [...existingImports, { ...importData, id: 'imp-' + Date.now() }];
+        updatedImports = [...existingImports, { ...impPayload, id: 'imp-' + Date.now() }];
       }
       return { ...c, imports: updatedImports };
     }));
@@ -1356,6 +1419,20 @@ export default function App() {
         setConfirmDialog(null);
         showToast('Đã xóa hồ sơ quyết toán!', 'info');
       }
+    });
+  };
+
+  const handleOpenPrintContract = (contract) => {
+    const st = calculateStatus(contract);
+    const isSettlementReady = st.key === 'NEED_SETTLEMENT' || st.key === 'SETTLED';
+    setSettlementPrintModal({
+      open: true,
+      contract,
+      docType: isSettlementReady ? 'SETTLEMENT_CERT' : 'CONTRACT_SUMMARY',
+      includeAppendix: true,
+      signerManager: 'Nguyễn Ánh Dương',
+      signerCreator: currentUser?.fullName || '',
+      progressComment: 'Nhà cung cấp giao hàng đảm bảo đúng tiến độ theo yêu cầu của Công ty.'
     });
   };
 
@@ -1671,6 +1748,28 @@ export default function App() {
 
   return (
     <div className="flex h-screen bg-slate-200/80 text-slate-800 font-sans overflow-hidden select-none sm:select-auto">
+      {/* STYLE IN ẤN KHỔ A4 CHO GIẤY XÁC NHẬN QUYẾT TOÁN */}
+      <style>{`
+        @media print {
+          body * {
+            visibility: hidden !important;
+          }
+          #printable-settlement-area, #printable-settlement-area * {
+            visibility: visible !important;
+          }
+          #printable-settlement-area {
+            position: fixed !important;
+            left: 0 !important;
+            top: 0 !important;
+            width: 100% !important;
+            margin: 0 !important;
+            padding: 15mm 20mm !important;
+            box-shadow: none !important;
+            background: #ffffff !important;
+          }
+        }
+      `}</style>
+
       {/* SIDEBAR */}
       <aside className="w-16 md:w-56 bg-slate-800 text-slate-200 border-r border-slate-700 flex flex-col justify-between shrink-0 transition-all shadow-md print:hidden">
         <div>
@@ -1962,6 +2061,10 @@ export default function App() {
                     signedAt: getToday(),
                     expiresAt: getToday(),
                     totalValue: '',
+                    vatRate: '8',
+                    vatAmount: '',
+                    vat8Amount: '',
+                    vat10Amount: '',
                     assignedTo: currentUser?.id || '',
                     manager: currentUser?.fullName || '',
                     note: '',
@@ -2025,12 +2128,13 @@ export default function App() {
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   {[
                     { key: 'ALL', title: 'Tổng số hợp đồng', count: stats.ALL, color: 'text-slate-800', bg: 'bg-slate-200 border-slate-300', icon: FileText },
                     { key: 'IN_PROGRESS', title: 'Đang thực hiện', count: stats.IN_PROGRESS, color: 'text-emerald-700', bg: 'bg-emerald-50 border-emerald-200', icon: CheckCircle2 },
                     { key: 'NEED_SETTLEMENT', title: 'Cần quyết toán', count: stats.NEED_SETTLEMENT, color: 'text-red-700', bg: 'bg-red-50 border-red-200', icon: AlertCircle },
                     { key: 'NEED_LIQUIDATION', title: 'Cần thanh lý', count: stats.NEED_LIQUIDATION, color: 'text-amber-700', bg: 'bg-amber-50 border-amber-200', icon: ShieldAlert },
+                    { key: 'NOT_EXECUTED', title: 'Chưa thực hiện', count: stats.NOT_EXECUTED, color: 'text-slate-700', bg: 'bg-slate-100 border-slate-300', icon: FileDigit },
                     { key: 'EXPIRING_SOON', title: 'Sắp hết hạn', count: stats.EXPIRING_SOON, color: 'text-orange-700', bg: 'bg-orange-50 border-orange-200', icon: Clock },
                     { key: 'SETTLED', title: 'Đã quyết toán', count: stats.SETTLED, color: 'text-purple-700', bg: 'bg-purple-50 border-purple-200', icon: CheckSquare },
                   ].map((card) => {
@@ -2137,6 +2241,7 @@ export default function App() {
                       <option value="IN_PROGRESS">🟢 Đang thực hiện ({stats.IN_PROGRESS})</option>
                       <option value="NEED_SETTLEMENT">🔴 Cần quyết toán ({stats.NEED_SETTLEMENT})</option>
                       <option value="NEED_LIQUIDATION">🟡 Cần thanh lý ({stats.NEED_LIQUIDATION})</option>
+                      <option value="NOT_EXECUTED">⚪ Chưa thực hiện ({stats.NOT_EXECUTED})</option>
                       <option value="EXPIRING_SOON">🟠 Sắp hết hạn ({stats.EXPIRING_SOON})</option>
                       <option value="SETTLED">🟣 Đã quyết toán ({stats.SETTLED})</option>
                     </select>
@@ -2270,7 +2375,9 @@ export default function App() {
           {/* VIEW 3: CONTRACT DETAIL */}
           {view === 'detail' && activeContract && (() => {
             const status = calculateStatus(activeContract);
+            const contractVat = getVatBreakdown(activeContract);
             const totalImported = (activeContract.imports || []).reduce((s, item) => s + Number(item.value || 0), 0);
+            const totalImportedVat = (activeContract.imports || []).reduce((s, item) => s + getVatBreakdown(item).totalVat, 0);
             const remainingValue = Number(activeContract.totalValue || 0) - totalImported;
             const editable = canEditContract(activeContract);
 
@@ -2286,10 +2393,10 @@ export default function App() {
 
                   <div className="flex items-center gap-2">
                     <button
-                      onClick={() => window.print()}
+                      onClick={() => handleOpenPrintContract(activeContract)}
                       className="flex items-center gap-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl shadow-2xs"
                     >
-                      <Printer size={14} /> In hợp đồng
+                      <Printer size={14} className="text-blue-600" /> In hợp đồng
                     </button>
                     {editable && (
                       <>
@@ -2377,15 +2484,21 @@ export default function App() {
                   {/* Financial Summary */}
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
                     <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
-                      <span className="text-[11px] font-medium text-slate-500 block">Tổng giá trị hợp đồng</span>
+                      <span className="text-[11px] font-medium text-slate-500 block">Tổng giá trị hợp đồng (chưa VAT)</span>
                       <span className="text-base font-extrabold text-slate-900 mt-1 block">{formatCurrency(activeContract.totalValue)}</span>
+                      <span className="text-[11px] text-slate-500 mt-0.5 block">
+                        VAT: <strong>{formatCurrency(contractVat.totalVat)}</strong> • Có VAT: <strong>{formatCurrency(contractVat.grandTotal)}</strong>
+                      </span>
                     </div>
                     <div className="bg-emerald-50/60 border border-emerald-200 rounded-xl p-3.5">
-                      <span className="text-[11px] font-medium text-emerald-700 block">Tổng giá trị đã nhập</span>
+                      <span className="text-[11px] font-medium text-emerald-700 block">Tổng giá trị đã nhập (chưa VAT)</span>
                       <span className="text-base font-extrabold text-emerald-600 mt-1 block">{formatCurrency(totalImported)}</span>
+                      <span className="text-[11px] text-emerald-700/80 mt-0.5 block">
+                        VAT đã nhập: <strong>{formatCurrency(totalImportedVat)}</strong> • Có VAT: <strong>{formatCurrency(totalImported + totalImportedVat)}</strong>
+                      </span>
                     </div>
                     <div className="bg-orange-50/60 border border-orange-200 rounded-xl p-3.5">
-                      <span className="text-[11px] font-medium text-orange-700 block">Giá trị còn lại</span>
+                      <span className="text-[11px] font-medium text-orange-700 block">Giá trị còn lại (chưa VAT)</span>
                       <span className={`text-base font-extrabold mt-1 block ${remainingValue < 0 ? 'text-red-600' : 'text-orange-600'}`}>
                         {formatCurrency(remainingValue)}
                       </span>
@@ -2404,7 +2517,18 @@ export default function App() {
                       <button
                         onClick={() => setImportModal({
                           open: true,
-                          data: { date: getToday(), invoiceNum: '', value: '', fileName: '', driveUrl: '', note: '' }
+                          data: {
+                            date: getToday(),
+                            invoiceNum: '',
+                            value: '',
+                            vatRate: '8',
+                            vatAmount: '',
+                            vat8Amount: '',
+                            vat10Amount: '',
+                            fileName: '',
+                            driveUrl: '',
+                            note: ''
+                          }
                         })}
                         className="flex items-center gap-1 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold px-3 py-1.5 rounded-xl transition-colors print:hidden"
                       >
@@ -2420,58 +2544,68 @@ export default function App() {
                           <th className="px-3 py-2.5 w-12">STT</th>
                           <th className="px-3 py-2.5">Ngày nhập</th>
                           <th className="px-3 py-2.5">Số hóa đơn</th>
-                          <th className="px-3 py-2.5">Giá trị nhập</th>
+                          <th className="px-3 py-2.5">Tiền hàng (chưa VAT)</th>
+                          <th className="px-3 py-2.5">Thuế VAT</th>
                           <th className="px-3 py-2.5">File đính kèm</th>
                           <th className="px-3 py-2.5">Ghi chú</th>
                           {editable && <th className="px-3 py-2.5 text-center print:hidden">Thao tác</th>}
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {(activeContract.imports || []).map((imp, idx) => (
-                          <tr key={imp.id} className="hover:bg-slate-50">
-                            <td className="px-3 py-2.5 text-slate-500">{idx + 1}</td>
-                            <td className="px-3 py-2.5 text-slate-800">{formatDate(imp.date)}</td>
-                            <td className="px-3 py-2.5 font-mono font-semibold text-blue-600">{imp.invoiceNum}</td>
-                            <td className="px-3 py-2.5 font-bold text-emerald-600">{formatCurrency(imp.value)}</td>
-                            <td className="px-3 py-2.5 text-slate-600">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span>{imp.fileName || (imp.driveUrl ? 'Tài liệu Drive' : '---')}</span>
-                                {imp.driveUrl && (
-                                  <a
-                                    href={normalizeDriveUrl(imp.driveUrl)}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[10px] font-bold"
-                                  >
-                                    <ExternalLink size={10} /> Mở Drive
-                                  </a>
-                                )}
-                              </div>
-                            </td>
-                            <td className="px-3 py-2.5 text-slate-600">{imp.note || '---'}</td>
-                            {editable && (
-                              <td className="px-3 py-2.5 text-center print:hidden">
-                                <div className="inline-flex gap-1">
-                                  <button
-                                    onClick={() => setImportModal({ open: true, data: imp })}
-                                    className="p-1 text-slate-500 hover:text-amber-600"
-                                  >
-                                    <Edit size={13} />
-                                  </button>
-                                  <button
-                                    onClick={() => handleDeleteImport(imp.id)}
-                                    className="p-1 text-slate-500 hover:text-red-600"
-                                  >
-                                    <Trash2 size={13} />
-                                  </button>
+                        {(activeContract.imports || []).map((imp, idx) => {
+                          const ivb = getVatBreakdown(imp);
+                          return (
+                            <tr key={imp.id} className="hover:bg-slate-50">
+                              <td className="px-3 py-2.5 text-slate-500">{idx + 1}</td>
+                              <td className="px-3 py-2.5 text-slate-800">{formatDate(imp.date)}</td>
+                              <td className="px-3 py-2.5 font-mono font-semibold text-blue-600">{imp.invoiceNum}</td>
+                              <td className="px-3 py-2.5 font-bold text-emerald-600">{formatCurrency(imp.value)}</td>
+                              <td className="px-3 py-2.5 text-slate-700">
+                                <div className="font-semibold">{formatCurrency(ivb.totalVat)}</div>
+                                <div className="text-[10px] text-slate-400">
+                                  {ivb.rate === 'MIXED' ? `8%: ${formatNumberPlain(ivb.vat8)} | 10%: ${formatNumberPlain(ivb.vat10)}` : `VAT ${ivb.rate}%`}
                                 </div>
                               </td>
-                            )}
-                          </tr>
-                        ))}
+                              <td className="px-3 py-2.5 text-slate-600">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span>{imp.fileName || (imp.driveUrl ? 'Tài liệu Drive' : '---')}</span>
+                                  {imp.driveUrl && (
+                                    <a
+                                      href={normalizeDriveUrl(imp.driveUrl)}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[10px] font-bold"
+                                    >
+                                      <ExternalLink size={10} /> Mở Drive
+                                    </a>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="px-3 py-2.5 text-slate-600">{imp.note || '---'}</td>
+                              {editable && (
+                                <td className="px-3 py-2.5 text-center print:hidden">
+                                  <div className="inline-flex gap-1">
+                                    <button
+                                      onClick={() => setImportModal({ open: true, data: imp })}
+                                      className="p-1 text-slate-500 hover:text-amber-600"
+                                    >
+                                      <Edit size={13} />
+                                    </button>
+                                    <button
+                                      onClick={() => handleDeleteImport(imp.id)}
+                                      className="p-1 text-slate-500 hover:text-red-600"
+                                    >
+                                      <Trash2 size={13} />
+                                    </button>
+                                  </div>
+                                </td>
+                              )}
+                            </tr>
+                          );
+                        })}
                         {(activeContract.imports || []).length === 0 && (
                           <tr>
-                            <td colSpan={editable ? 7 : 6} className="text-center py-6 text-slate-400">
+                            <td colSpan={editable ? 8 : 7} className="text-center py-6 text-slate-400">
                               Chưa có đợt nhập vật tư nào được ghi nhận.
                             </td>
                           </tr>
@@ -3288,6 +3422,314 @@ export default function App() {
         </main>
       </div>
 
+      {/* MODAL IN HỢP ĐỒNG / GIẤY XÁC NHẬN QUYẾT TOÁN HỢP ĐỒNG (KHỔ A4) */}
+      {settlementPrintModal.open && settlementPrintModal.contract && (() => {
+        const c = settlementPrintModal.contract;
+        const cVat = getVatBreakdown(c);
+        const importsList = c.imports || [];
+
+        let execBase = 0;
+        let execVat8 = 0;
+        let execVat10 = 0;
+        let execVatTotal = 0;
+
+        importsList.forEach(imp => {
+          const ivb = getVatBreakdown(imp);
+          execBase += ivb.base;
+          execVatTotal += ivb.totalVat;
+          if (ivb.rate === 'MIXED') {
+            execVat8 += ivb.vat8;
+            execVat10 += ivb.vat10;
+          } else if (ivb.rate === '8') {
+            execVat8 += ivb.totalVat;
+          } else if (ivb.rate === '10') {
+            execVat10 += ivb.totalVat;
+          }
+        });
+
+        const execGrandTotal = execBase + execVatTotal;
+        const lastImportDate = importsList.length > 0
+          ? importsList.map(i => i.date).filter(Boolean).sort().slice(-1)[0]
+          : '';
+
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex flex-col">
+            <div className="bg-white border-b border-slate-200 px-4 md:px-6 py-3 space-y-2.5 shrink-0 print:hidden">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Printer size={16} className="text-blue-600" />
+                  <span className="text-xs font-black text-slate-900">Xem trước bản in:</span>
+                  <div className="inline-flex rounded-xl bg-slate-100 p-1">
+                    <button
+                      type="button"
+                      onClick={() => setSettlementPrintModal({ ...settlementPrintModal, docType: 'SETTLEMENT_CERT' })}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold ${
+                        settlementPrintModal.docType === 'SETTLEMENT_CERT' ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600'
+                      }`}
+                    >
+                      Giấy xác nhận quyết toán HĐ
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSettlementPrintModal({ ...settlementPrintModal, docType: 'CONTRACT_SUMMARY' })}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold ${
+                        settlementPrintModal.docType === 'CONTRACT_SUMMARY' ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600'
+                      }`}
+                    >
+                      Bảng kê thực hiện HĐ
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold shadow-md"
+                  >
+                    <Printer size={14} /> In ngay (Khổ A4)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSettlementPrintModal({ ...settlementPrintModal, open: false })}
+                    className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+              </div>
+
+              {settlementPrintModal.docType === 'SETTLEMENT_CERT' && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 pt-1 text-xs">
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Phụ lục hợp đồng</label>
+                    <select
+                      value={settlementPrintModal.includeAppendix ? 'YES' : 'NO'}
+                      onChange={(e) => setSettlementPrintModal({ ...settlementPrintModal, includeAppendix: e.target.value === 'YES' })}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5 text-slate-800"
+                    >
+                      <option value="YES">Có ghi "và phụ lục hợp đồng..."</option>
+                      <option value="NO">Chỉ ghi căn cứ Hợp đồng</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Ký Phòng Vật Tư</label>
+                    <input
+                      type="text"
+                      value={settlementPrintModal.signerManager}
+                      onChange={(e) => setSettlementPrintModal({ ...settlementPrintModal, signerManager: e.target.value })}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5 text-slate-800 font-semibold"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Người Lập</label>
+                    <input
+                      type="text"
+                      value={settlementPrintModal.signerCreator}
+                      onChange={(e) => setSettlementPrintModal({ ...settlementPrintModal, signerCreator: e.target.value })}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5 text-slate-800 font-semibold"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Đánh giá tiến độ giao hàng</label>
+                    <input
+                      type="text"
+                      value={settlementPrintModal.progressComment}
+                      onChange={(e) => setSettlementPrintModal({ ...settlementPrintModal, progressComment: e.target.value })}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5 text-slate-800"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 md:p-8 flex justify-center">
+              <div
+                id="printable-settlement-area"
+                style={{ fontFamily: '"Times New Roman", Times, serif' }}
+                className="w-full max-w-[210mm] min-h-[297mm] bg-white shadow-2xl p-10 md:p-14 text-black leading-relaxed text-[14pt]"
+              >
+                {settlementPrintModal.docType === 'SETTLEMENT_CERT' ? (
+                  <div>
+                    <div className="text-center font-bold uppercase text-[16pt] tracking-wide">
+                      XÁC NHẬN
+                    </div>
+                    <div className="text-center font-bold text-[14pt] mt-1">
+                      Thực hiện hợp đồng số {c.code} ngày {formatDate(c.signedAt)}
+                    </div>
+                    <div className="text-center font-bold text-[14pt] mt-0.5">
+                      của {c.partner}
+                    </div>
+
+                    <div className="mt-6 space-y-2">
+                      <p>
+                        {settlementPrintModal.includeAppendix
+                          ? `Căn cứ Hợp đồng số ${c.code} ngày ${formatDate(c.signedAt)} và phụ lục hợp đồng hai bên đã ký.`
+                          : `Căn cứ Hợp đồng số ${c.code} ngày ${formatDate(c.signedAt)} hai bên đã ký.`}
+                      </p>
+                      <p>
+                        Căn cứ các thông báo giao hàng và biên bản kiểm nhập từng đợt giao hàng.
+                      </p>
+                      <p>
+                        Phòng Vật tư xác nhận:
+                      </p>
+                    </div>
+
+                    <div className="mt-4 space-y-1.5">
+                      <p className="font-bold">1. Về thực hiện tiến độ giao hàng:</p>
+                      <p>
+                        Thời gian giao hàng theo hợp đồng đến hết ngày {formatDate(c.expiresAt)}
+                      </p>
+                      <p>
+                        Thời gian giao hàng đợt cuối ngày {lastImportDate ? formatDate(lastImportDate) : '---'}
+                      </p>
+                      <p>
+                        Tiến độ giao: {settlementPrintModal.progressComment}
+                      </p>
+                    </div>
+
+                    <div className="mt-4 space-y-1.5">
+                      <p className="font-bold">2. Về giá trị:</p>
+
+                      <div className="flex justify-between">
+                        <span>- Giá trị ký hợp đồng:</span>
+                        <span className="font-bold">{formatNumberPlain(cVat.grandTotal)} đồng</span>
+                      </div>
+                      <p>Trong đó:</p>
+                      <div className="flex justify-between">
+                        <span>+ Giá trị tiền hàng:</span>
+                        <span>{formatNumberPlain(cVat.base)} đồng</span>
+                      </div>
+                      {cVat.rate === 'MIXED' ? (
+                        <>
+                          <div className="flex justify-between">
+                            <span>+ Giá trị thuế VAT 8%:</span>
+                            <span>{formatNumberPlain(cVat.vat8)} đồng</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span>+ Giá trị thuế VAT 10%:</span>
+                            <span>{formatNumberPlain(cVat.vat10)} đồng</span>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="flex justify-between">
+                          <span>+ Giá trị thuế VAT {cVat.rate}%:</span>
+                          <span>{formatNumberPlain(cVat.totalVat)} đồng</span>
+                        </div>
+                      )}
+
+                      <div className="flex justify-between pt-2">
+                        <span>- Giá trị thực hiện hợp đồng:</span>
+                        <span className="font-bold">{formatNumberPlain(execGrandTotal)} đồng</span>
+                      </div>
+                      <p>Trong đó:</p>
+                      <div className="flex justify-between">
+                        <span>+ Giá trị tiền hàng:</span>
+                        <span>{formatNumberPlain(execBase)} đồng</span>
+                      </div>
+
+                      {execVat8 > 0 && execVat10 > 0 ? (
+                        <>
+                          <div className="flex justify-between">
+                            <span>+ Giá trị thuế VAT 8%:</span>
+                            <span>{formatNumberPlain(execVat8)} đồng</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span>+ Giá trị thuế VAT 10%:</span>
+                            <span>{formatNumberPlain(execVat10)} đồng</span>
+                          </div>
+                        </>
+                      ) : execVat10 > 0 ? (
+                        <div className="flex justify-between">
+                          <span>+ Giá trị thuế VAT 10%:</span>
+                          <span>{formatNumberPlain(execVat10)} đồng</span>
+                        </div>
+                      ) : execVat8 > 0 ? (
+                        <div className="flex justify-between">
+                          <span>+ Giá trị thuế VAT 8%:</span>
+                          <span>{formatNumberPlain(execVat8)} đồng</span>
+                        </div>
+                      ) : (
+                        <div className="flex justify-between">
+                          <span>+ Giá trị thuế VAT:</span>
+                          <span>{formatNumberPlain(execVatTotal)} đồng</span>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-2 text-center mt-12">
+                      <div>
+                        <div className="font-bold">Phòng Vật Tư</div>
+                        <div className="h-24"></div>
+                        <div className="font-bold">{settlementPrintModal.signerManager}</div>
+                      </div>
+                      <div>
+                        <div className="font-bold">Người Lập</div>
+                        <div className="h-24"></div>
+                        <div className="font-bold">{settlementPrintModal.signerCreator}</div>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-4 text-[13pt]">
+                    <div className="text-center">
+                      <div className="font-bold uppercase">CÔNG TY CỔ PHẦN THAN CAO SƠN - TKV</div>
+                      <div className="font-bold underline">PHÒNG VẬT TƯ</div>
+                      <div className="font-bold text-[15pt] uppercase mt-4">BẢNG KÊ THỰC HIỆN HỢP ĐỒNG</div>
+                    </div>
+
+                    <div className="space-y-1.5 mt-4">
+                      <div><strong>Số hợp đồng:</strong> {c.code} (Ngày ký: {formatDate(c.signedAt)} — Hết hạn: {formatDate(c.expiresAt)})</div>
+                      <div><strong>Nội dung hợp đồng:</strong> {c.name}</div>
+                      <div><strong>Nhà cung cấp:</strong> {c.partner}</div>
+                      <div><strong>Giá trị ký HĐ (có VAT):</strong> {formatNumberPlain(cVat.grandTotal)} đồng (Tiền hàng: {formatNumberPlain(cVat.base)} + VAT: {formatNumberPlain(cVat.totalVat)})</div>
+                      <div><strong>Giá trị đã thực hiện (có VAT):</strong> {formatNumberPlain(execGrandTotal)} đồng</div>
+                    </div>
+
+                    <table className="w-full border-collapse border border-black text-[12pt] mt-4">
+                      <thead>
+                        <tr>
+                          <th className="border border-black p-1.5">STT</th>
+                          <th className="border border-black p-1.5">Ngày nhập</th>
+                          <th className="border border-black p-1.5">Số hóa đơn</th>
+                          <th className="border border-black p-1.5 text-right">Tiền hàng</th>
+                          <th className="border border-black p-1.5 text-right">Thuế VAT</th>
+                          <th className="border border-black p-1.5 text-right">Tổng cộng</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {importsList.length === 0 ? (
+                          <tr>
+                            <td colSpan={6} className="border border-black p-3 text-center italic">Chưa phát sinh đợt nhập hàng</td>
+                          </tr>
+                        ) : (
+                          importsList.map((imp, idx) => {
+                            const ivb = getVatBreakdown(imp);
+                            return (
+                              <tr key={imp.id}>
+                                <td className="border border-black p-1.5 text-center">{idx + 1}</td>
+                                <td className="border border-black p-1.5 text-center">{formatDate(imp.date)}</td>
+                                <td className="border border-black p-1.5 text-center">{imp.invoiceNum}</td>
+                                <td className="border border-black p-1.5 text-right">{formatNumberPlain(ivb.base)}</td>
+                                <td className="border border-black p-1.5 text-right">{formatNumberPlain(ivb.totalVat)}</td>
+                                <td className="border border-black p-1.5 text-right font-bold">{formatNumberPlain(ivb.grandTotal)}</td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* MODAL 5: GIAO VIỆC MỚI */}
       {taskModal.open && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
@@ -3567,291 +4009,450 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL 1: THÊM / SỬA HỢP ĐỒNG */}
-      {contractModal.open && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl">
-            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-              <h3 className="text-sm font-bold text-slate-800">
-                {contractModal.data?.id ? 'Chỉnh sửa Hợp đồng' : 'Thêm Hợp đồng Mới'}
-              </h3>
-              <button onClick={() => setContractModal({ open: false, data: null })} className="text-slate-400 hover:text-slate-700">
-                <X size={18} />
-              </button>
-            </div>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleSaveContract(contractModal.data);
-              }}
-              className="p-5 space-y-3 text-xs max-h-[85vh] overflow-y-auto"
-            >
-              <div>
-                <label className="block text-slate-700 font-semibold mb-1">Số hợp đồng *</label>
-                <input
-                  required
-                  type="text"
-                  placeholder="VD: 125/2026/HĐMB-VT"
-                  value={contractModal.data.code}
-                  onChange={e => setContractModal({ ...contractModal, data: { ...contractModal.data, code: e.target.value } })}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-slate-700 font-semibold mb-1">Tên hợp đồng *</label>
-                <input
-                  required
-                  type="text"
-                  placeholder="VD: Mua sắm vật tư cơ điện quý IV"
-                  value={contractModal.data.name}
-                  onChange={e => setContractModal({ ...contractModal, data: { ...contractModal.data, name: e.target.value } })}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-slate-700 font-semibold mb-1">Đối tác *</label>
-                <input
-                  required
-                  type="text"
-                  placeholder="Tên công ty / nhà cung cấp"
-                  value={contractModal.data.partner}
-                  onChange={e => setContractModal({ ...contractModal, data: { ...contractModal.data, partner: e.target.value } })}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">Ngày ký *</label>
-                  <input
-                    required
-                    type="date"
-                    value={contractModal.data.signedAt}
-                    onChange={e => setContractModal({ ...contractModal, data: { ...contractModal.data, signedAt: e.target.value } })}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">Ngày hết hạn *</label>
-                  <input
-                    required
-                    type="date"
-                    value={contractModal.data.expiresAt}
-                    onChange={e => setContractModal({ ...contractModal, data: { ...contractModal.data, expiresAt: e.target.value } })}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-slate-700 font-semibold mb-1">Tổng giá trị (chưa VAT) (VNĐ) *</label>
-                <input
-                  required
-                  type="number"
-                  min="0"
-                  placeholder="0"
-                  value={contractModal.data.totalValue}
-                  onChange={e => setContractModal({ ...contractModal, data: { ...contractModal.data, totalValue: e.target.value } })}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">Giao việc cho nhân viên</label>
-                  <select
-                    value={contractModal.data.assignedTo || ''}
-                    onChange={e => {
-                      const selectedUser = users.find(u => u.id === e.target.value);
-                      setContractModal({
-                        ...contractModal,
-                        data: {
-                          ...contractModal.data,
-                          assignedTo: e.target.value,
-                          manager: selectedUser ? selectedUser.fullName : ''
-                        }
-                      });
-                    }}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
-                  >
-                    <option value="">-- Chưa giao việc --</option>
-                    {users.map(u => (
-                      <option key={u.id} value={u.id}>{u.fullName} ({u.username})</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">File hợp đồng (PDF/Word)</label>
-                  <input
-                    type="file"
-                    accept=".pdf,.doc,.docx"
-                    onChange={e => {
-                      const file = e.target.files?.[0];
-                      if (file) setContractModal({ ...contractModal, data: { ...contractModal.data, fileName: file.name } });
-                    }}
-                    className="w-full text-[11px] text-slate-600 file:mr-2 file:py-1.5 file:px-2.5 file:rounded-lg file:border-0 file:bg-slate-200 file:text-slate-800 hover:file:bg-slate-300"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-slate-700 font-semibold mb-1">Link file hợp đồng trên Google Drive (PDF/Scan)</label>
-                <input
-                  type="url"
-                  placeholder="https://drive.google.com/file/d/..."
-                  value={contractModal.data.driveUrl || ''}
-                  onChange={e => setContractModal({ ...contractModal, data: { ...contractModal.data, driveUrl: e.target.value } })}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-slate-700 font-semibold mb-1">Ghi chú</label>
-                <textarea
-                  rows="2"
-                  value={contractModal.data.note}
-                  onChange={e => setContractModal({ ...contractModal, data: { ...contractModal.data, note: e.target.value } })}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
-                <button
-                  type="button"
-                  onClick={() => setContractModal({ open: false, data: null })}
-                  className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold"
-                >
-                  Lưu hợp đồng
+      {/* MODAL 1: THÊM / SỬA HỢP ĐỒNG (CÓ THUẾ VAT & CHIA 2 Ô KHI CHỌN HỖN HỢP) */}
+      {contractModal.open && (() => {
+        const d = contractModal.data;
+        const vb = getVatBreakdown(d);
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl">
+              <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+                <h3 className="text-sm font-bold text-slate-800">
+                  {d?.id ? 'Chỉnh sửa Hợp đồng' : 'Thêm Hợp đồng Mới'}
+                </h3>
+                <button onClick={() => setContractModal({ open: false, data: null })} className="text-slate-400 hover:text-slate-700">
+                  <X size={18} />
                 </button>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL 2: THÊM / SỬA ĐỢT NHẬP VẬT TƯ (CÓ NÚT MAX) */}
-      {importModal.open && activeContract && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl">
-            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-              <h3 className="text-sm font-bold text-slate-800">
-                {importModal.data?.id ? 'Sửa Đợt nhập vật tư' : 'Thêm Đợt nhập vật tư'}
-              </h3>
-              <button onClick={() => setImportModal({ open: false, data: null })} className="text-slate-400 hover:text-slate-700">
-                <X size={18} />
-              </button>
-            </div>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleSaveImport(importModal.data);
-              }}
-              className="p-5 space-y-3 text-xs"
-            >
-              <div className="grid grid-cols-2 gap-3">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleSaveContract(d);
+                }}
+                className="p-5 space-y-3 text-xs max-h-[85vh] overflow-y-auto"
+              >
                 <div>
-                  <label className="block text-slate-700 font-semibold mb-1">Ngày nhập *</label>
-                  <input
-                    required
-                    type="date"
-                    value={importModal.data.date}
-                    onChange={e => setImportModal({ ...importModal, data: { ...importModal.data, date: e.target.value } })}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">Số hóa đơn *</label>
+                  <label className="block text-slate-700 font-semibold mb-1">Số hợp đồng *</label>
                   <input
                     required
                     type="text"
-                    placeholder="VD: HD00123"
-                    value={importModal.data.invoiceNum}
-                    onChange={e => setImportModal({ ...importModal, data: { ...importModal.data, invoiceNum: e.target.value } })}
+                    placeholder="VD: 125/2026/HĐMB-VT"
+                    value={d.code}
+                    onChange={e => setContractModal({ ...contractModal, data: { ...d, code: e.target.value } })}
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
                   />
                 </div>
-              </div>
 
-              <div>
-                <label className="block text-slate-700 font-semibold mb-1">Giá trị nhập (VNĐ) *</label>
-                <div className="relative flex items-center">
+                <div>
+                  <label className="block text-slate-700 font-semibold mb-1">Tên hợp đồng *</label>
                   <input
                     required
-                    type="number"
-                    min="0"
-                    placeholder="0"
-                    value={importModal.data.value}
-                    onChange={e => setImportModal({ ...importModal, data: { ...importModal.data, value: e.target.value } })}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-3 pr-16 py-2 text-slate-900 font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
+                    type="text"
+                    placeholder="VD: Mua sắm vật tư cơ điện quý IV"
+                    value={d.name}
+                    onChange={e => setContractModal({ ...contractModal, data: { ...d, name: e.target.value } })}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
                   />
+                </div>
+
+                <div>
+                  <label className="block text-slate-700 font-semibold mb-1">Đối tác *</label>
+                  <input
+                    required
+                    type="text"
+                    placeholder="Tên công ty / nhà cung cấp"
+                    value={d.partner}
+                    onChange={e => setContractModal({ ...contractModal, data: { ...d, partner: e.target.value } })}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-slate-700 font-semibold mb-1">Ngày ký *</label>
+                    <input
+                      required
+                      type="date"
+                      value={d.signedAt}
+                      onChange={e => setContractModal({ ...contractModal, data: { ...d, signedAt: e.target.value } })}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-700 font-semibold mb-1">Ngày hết hạn *</label>
+                    <input
+                      required
+                      type="date"
+                      value={d.expiresAt}
+                      onChange={e => setContractModal({ ...contractModal, data: { ...d, expiresAt: e.target.value } })}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* GIÁ TRỊ TIỀN HÀNG & THUẾ VAT (CHIA 2 Ô KHI CHỌN HỖN HỢP) */}
+                <div className="p-3 rounded-xl bg-blue-50/50 border border-blue-200 space-y-2.5">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-slate-700 font-semibold mb-1">Tiền hàng (chưa VAT) (VNĐ) *</label>
+                      <input
+                        required
+                        type="number"
+                        min="0"
+                        placeholder="0"
+                        value={d.totalValue}
+                        onChange={e => {
+                          const val = e.target.value;
+                          const rate = String(d.vatRate || '8');
+                          const autoVat = rate !== 'MIXED' ? String(Math.round((Number(val) || 0) * Number(rate) / 100)) : d.vatAmount;
+                          setContractModal({ ...contractModal, data: { ...d, totalValue: val, vatAmount: autoVat } });
+                        }}
+                        className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:border-blue-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-700 font-semibold mb-1">Thuế suất VAT HĐ</label>
+                      <select
+                        value={String(d.vatRate || '8')}
+                        onChange={e => {
+                          const newRate = e.target.value;
+                          const base = Number(d.totalValue) || 0;
+                          const autoVat = newRate !== 'MIXED' ? String(Math.round(base * Number(newRate) / 100)) : '';
+                          setContractModal({ ...contractModal, data: { ...d, vatRate: newRate, vatAmount: autoVat } });
+                        }}
+                        className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-semibold focus:border-blue-500 focus:outline-none"
+                      >
+                        <option value="8">8%</option>
+                        <option value="10">10%</option>
+                        <option value="MIXED">Hỗn hợp (8% &amp; 10%)</option>
+                        <option value="5">5%</option>
+                        <option value="0">0% (Không VAT)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {String(d.vatRate) === 'MIXED' ? (
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-blue-800 font-semibold mb-1">Tiền thuế VAT 8% (VNĐ)</label>
+                        <input
+                          type="number"
+                          min="0"
+                          placeholder="0"
+                          value={d.vat8Amount || ''}
+                          onChange={e => setContractModal({ ...contractModal, data: { ...d, vat8Amount: e.target.value } })}
+                          className="w-full bg-white border border-blue-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:border-blue-500 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-indigo-800 font-semibold mb-1">Tiền thuế VAT 10% (VNĐ)</label>
+                        <input
+                          type="number"
+                          min="0"
+                          placeholder="0"
+                          value={d.vat10Amount || ''}
+                          onChange={e => setContractModal({ ...contractModal, data: { ...d, vat10Amount: e.target.value } })}
+                          className="w-full bg-white border border-indigo-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:border-indigo-500 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="block text-slate-700 font-semibold mb-1">Tiền thuế VAT (VNĐ)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        placeholder="0"
+                        value={d.vatAmount !== undefined ? d.vatAmount : String(vb.totalVat)}
+                        onChange={e => setContractModal({ ...contractModal, data: { ...d, vatAmount: e.target.value } })}
+                        className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:border-blue-500 focus:outline-none"
+                      />
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between text-[11px] font-bold text-blue-900 pt-0.5">
+                    <span>Tổng giá trị hợp đồng (đã bao gồm VAT):</span>
+                    <span>{formatCurrency(vb.grandTotal)}</span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-slate-700 font-semibold mb-1">Giao việc cho nhân viên</label>
+                    <select
+                      value={d.assignedTo || ''}
+                      onChange={e => {
+                        const selectedUser = users.find(u => u.id === e.target.value);
+                        setContractModal({
+                          ...contractModal,
+                          data: {
+                            ...d,
+                            assignedTo: e.target.value,
+                            manager: selectedUser ? selectedUser.fullName : ''
+                          }
+                        });
+                      }}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
+                    >
+                      <option value="">-- Chưa giao việc --</option>
+                      {users.map(u => (
+                        <option key={u.id} value={u.id}>{u.fullName} ({u.username})</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-slate-700 font-semibold mb-1">File hợp đồng (PDF/Word)</label>
+                    <input
+                      type="file"
+                      accept=".pdf,.doc,.docx"
+                      onChange={e => {
+                        const file = e.target.files?.[0];
+                        if (file) setContractModal({ ...contractModal, data: { ...d, fileName: file.name } });
+                      }}
+                      className="w-full text-[11px] text-slate-600 file:mr-2 file:py-1.5 file:px-2.5 file:rounded-lg file:border-0 file:bg-slate-200 file:text-slate-800 hover:file:bg-slate-300"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-slate-700 font-semibold mb-1">Link file hợp đồng trên Google Drive (PDF/Scan)</label>
+                  <input
+                    type="url"
+                    placeholder="https://drive.google.com/file/d/..."
+                    value={d.driveUrl || ''}
+                    onChange={e => setContractModal({ ...contractModal, data: { ...d, driveUrl: e.target.value } })}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-slate-700 font-semibold mb-1">Ghi chú</label>
+                  <textarea
+                    rows="2"
+                    value={d.note}
+                    onChange={e => setContractModal({ ...contractModal, data: { ...d, note: e.target.value } })}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
                   <button
                     type="button"
-                    onClick={() => setImportModal({ ...importModal, data: { ...importModal.data, value: activeContract.totalValue } })}
-                    className="absolute right-1.5 px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg text-[10px] font-bold tracking-wider transition-colors"
-                    title="Điền toàn bộ giá trị hợp đồng"
+                    onClick={() => setContractModal({ open: false, data: null })}
+                    className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium"
                   >
-                    MAX
+                    Hủy
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold"
+                  >
+                    Lưu hợp đồng
                   </button>
                 </div>
-              </div>
-
-              <div>
-                <label className="block text-slate-700 font-semibold mb-1">File đính kèm (Hóa đơn / Biên bản)</label>
-                <input
-                  type="file"
-                  onChange={e => {
-                    const file = e.target.files?.[0];
-                    if (file) setImportModal({ ...importModal, data: { ...importModal.data, fileName: file.name } });
-                  }}
-                  className="w-full text-[11px] text-slate-600 file:mr-2 file:py-1.5 file:px-2.5 file:rounded-lg file:border-0 file:bg-slate-200 file:text-slate-800"
-                />
-              </div>
-
-              <div>
-                <label className="block text-slate-700 font-semibold mb-1">Link Google Drive (Hóa đơn / Biên bản)</label>
-                <input
-                  type="url"
-                  placeholder="https://drive.google.com/file/d/..."
-                  value={importModal.data.driveUrl || ''}
-                  onChange={e => setImportModal({ ...importModal, data: { ...importModal.data, driveUrl: e.target.value } })}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-slate-700 font-semibold mb-1">Ghi chú</label>
-                <textarea
-                  rows="2"
-                  value={importModal.data.note}
-                  onChange={e => setImportModal({ ...importModal, data: { ...importModal.data, note: e.target.value } })}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
-                <button
-                  type="button"
-                  onClick={() => setImportModal({ open: false, data: null })}
-                  className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-medium"
-                >
-                  Hủy
-                </button>
-                <button type="submit" className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold">
-                  Lưu đợt nhập
-                </button>
-              </div>
-            </form>
+              </form>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
+
+      {/* MODAL 2: THÊM / SỬA ĐỢT NHẬP VẬT TƯ (CÓ NÚT MAX & THUẾ VAT) */}
+      {importModal.open && activeContract && (() => {
+        const d = importModal.data;
+        const ivb = getVatBreakdown(d);
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl">
+              <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+                <h3 className="text-sm font-bold text-slate-800">
+                  {d?.id ? 'Sửa Đợt nhập vật tư' : 'Thêm Đợt nhập vật tư'}
+                </h3>
+                <button onClick={() => setImportModal({ open: false, data: null })} className="text-slate-400 hover:text-slate-700">
+                  <X size={18} />
+                </button>
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleSaveImport(d);
+                }}
+                className="p-5 space-y-3 text-xs max-h-[85vh] overflow-y-auto"
+              >
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-slate-700 font-semibold mb-1">Ngày nhập *</label>
+                    <input
+                      required
+                      type="date"
+                      value={d.date}
+                      onChange={e => setImportModal({ ...importModal, data: { ...d, date: e.target.value } })}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-700 font-semibold mb-1">Số hóa đơn *</label>
+                    <input
+                      required
+                      type="text"
+                      placeholder="VD: HD00123"
+                      value={d.invoiceNum}
+                      onChange={e => setImportModal({ ...importModal, data: { ...d, invoiceNum: e.target.value } })}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-xl bg-emerald-50/50 border border-emerald-200 space-y-2.5">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-slate-700 font-semibold mb-1">Tiền hàng chưa VAT (VNĐ) *</label>
+                      <div className="relative flex items-center">
+                        <input
+                          required
+                          type="number"
+                          min="0"
+                          placeholder="0"
+                          value={d.value}
+                          onChange={e => {
+                            const val = e.target.value;
+                            const rate = String(d.vatRate || '8');
+                            const autoVat = rate !== 'MIXED' ? String(Math.round((Number(val) || 0) * Number(rate) / 100)) : d.vatAmount;
+                            setImportModal({ ...importModal, data: { ...d, value: val, vatAmount: autoVat } });
+                          }}
+                          className="w-full bg-white border border-slate-300 rounded-xl pl-3 pr-14 py-2 text-slate-900 font-mono focus:border-blue-500 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const val = activeContract.totalValue;
+                            const rate = String(d.vatRate || '8');
+                            const autoVat = rate !== 'MIXED' ? String(Math.round((Number(val) || 0) * Number(rate) / 100)) : d.vatAmount;
+                            setImportModal({ ...importModal, data: { ...d, value: val, vatAmount: autoVat } });
+                          }}
+                          className="absolute right-1.5 px-2 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg text-[10px] font-bold tracking-wider transition-colors"
+                          title="Điền toàn bộ giá trị hợp đồng"
+                        >
+                          MAX
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-slate-700 font-semibold mb-1">Thuế suất VAT</label>
+                      <select
+                        value={String(d.vatRate || '8')}
+                        onChange={e => {
+                          const newRate = e.target.value;
+                          const base = Number(d.value) || 0;
+                          const autoVat = newRate !== 'MIXED' ? String(Math.round(base * Number(newRate) / 100)) : '';
+                          setImportModal({ ...importModal, data: { ...d, vatRate: newRate, vatAmount: autoVat } });
+                        }}
+                        className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-semibold focus:border-blue-500 focus:outline-none"
+                      >
+                        <option value="8">8%</option>
+                        <option value="10">10%</option>
+                        <option value="MIXED">Hỗn hợp (8% &amp; 10%)</option>
+                        <option value="5">5%</option>
+                        <option value="0">0% (Không VAT)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {String(d.vatRate) === 'MIXED' ? (
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-blue-800 font-semibold mb-1">Tiền thuế VAT 8% (VNĐ)</label>
+                        <input
+                          type="number"
+                          min="0"
+                          placeholder="0"
+                          value={d.vat8Amount || ''}
+                          onChange={e => setImportModal({ ...importModal, data: { ...d, vat8Amount: e.target.value } })}
+                          className="w-full bg-white border border-blue-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:border-blue-500 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-indigo-800 font-semibold mb-1">Tiền thuế VAT 10% (VNĐ)</label>
+                        <input
+                          type="number"
+                          min="0"
+                          placeholder="0"
+                          value={d.vat10Amount || ''}
+                          onChange={e => setImportModal({ ...importModal, data: { ...d, vat10Amount: e.target.value } })}
+                          className="w-full bg-white border border-indigo-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:border-indigo-500 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="block text-slate-700 font-semibold mb-1">Tiền thuế VAT (VNĐ)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        placeholder="0"
+                        value={d.vatAmount !== undefined ? d.vatAmount : String(ivb.totalVat)}
+                        onChange={e => setImportModal({ ...importModal, data: { ...d, vatAmount: e.target.value } })}
+                        className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:border-blue-500 focus:outline-none"
+                      />
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between text-[11px] font-bold text-emerald-900 pt-0.5">
+                    <span>Tổng thanh toán đợt nhập (có VAT):</span>
+                    <span>{formatCurrency(ivb.grandTotal)}</span>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-slate-700 font-semibold mb-1">File đính kèm (Hóa đơn / Biên bản)</label>
+                  <input
+                    type="file"
+                    onChange={e => {
+                      const file = e.target.files?.[0];
+                      if (file) setImportModal({ ...importModal, data: { ...d, fileName: file.name } });
+                    }}
+                    className="w-full text-[11px] text-slate-600 file:mr-2 file:py-1.5 file:px-2.5 file:rounded-lg file:border-0 file:bg-slate-200 file:text-slate-800"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-slate-700 font-semibold mb-1">Link Google Drive (Hóa đơn / Biên bản)</label>
+                  <input
+                    type="url"
+                    placeholder="https://drive.google.com/file/d/..."
+                    value={d.driveUrl || ''}
+                    onChange={e => setImportModal({ ...importModal, data: { ...d, driveUrl: e.target.value } })}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-slate-700 font-semibold mb-1">Ghi chú</label>
+                  <textarea
+                    rows="2"
+                    value={d.note}
+                    onChange={e => setImportModal({ ...importModal, data: { ...d, note: e.target.value } })}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => setImportModal({ open: false, data: null })}
+                    className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-medium"
+                  >
+                    Hủy
+                  </button>
+                  <button type="submit" className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold">
+                    Lưu đợt nhập
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* MODAL 3: GIAO HỒ SƠ QUYẾT TOÁN */}
       {settlementModal.open && (
@@ -4357,7 +4958,7 @@ export default function App() {
                 <div className="text-slate-700">
                   <strong className="text-amber-900 block">Cơ chế tự động sao lưu kép đang hoạt động:</strong>
                   <span className="text-[11px]">
-                    • Tự động chụp bản sao mỗi ngày lên Supabase (lưu 14 ngày gần nhất).
+• Tự động chụp bản sao mỗi ngày lên Supabase (lưu 14 ngày gần nhất).
                     <br />• Tự động tải file <code>.json</code> về máy Admin định kỳ 7 ngày/lần.
                   </span>
                 </div>
