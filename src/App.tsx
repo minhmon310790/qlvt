@@ -90,6 +90,16 @@ const normalizeDriveUrl = (url) => {
   return /^https?:\/\//i.test(clean) ? clean : `https://${clean}`;
 };
 
+// Chuẩn hóa số hợp đồng luôn có hậu tố /HĐ-TCS-KH
+const formatContractCode = (rawCode) => {
+  const clean = (rawCode || '').trim();
+  if (!clean) return '';
+  if (/\/HĐ-TCS-KH$/i.test(clean)) {
+    return clean.replace(/\/HĐ-TCS-KH$/i, '/HĐ-TCS-KH');
+  }
+  return `${clean}/HĐ-TCS-KH`;
+};
+
 // Tính toán chi tiết tiền hàng & thuế VAT (hỗ trợ 8%, 10%, 5%, 0% và Hỗn hợp 8% & 10%)
 const getVatBreakdown = (item) => {
   const base = Number(item?.totalValue ?? item?.value ?? 0) || 0;
@@ -467,6 +477,29 @@ export default function App() {
   const [loginShowPass, setLoginShowPass] = useState(false);
   const [loginError, setLoginError] = useState('');
   const [nowClock, setNowClock] = useState(() => new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }));
+
+  // Cập nhật đồng hồ thời gian thực mỗi 15 giây
+  useEffect(() => {
+    const updateClock = () => {
+      setNowClock(new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }));
+    };
+    const timer = setInterval(updateClock, 15000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Đồng bộ tự động currentUser khi danh sách users thay đổi (đổi tên, phân quyền, đổi MK)
+  useEffect(() => {
+    if (!currentUser) return;
+    const fresh = users.find(u => u.id === currentUser.id);
+    if (fresh && (
+      fresh.fullName !== currentUser.fullName ||
+      fresh.role !== currentUser.role ||
+      fresh.username !== currentUser.username ||
+      fresh.password !== currentUser.password
+    )) {
+      setCurrentUser(fresh);
+    }
+  }, [users, currentUser]);
 
   const formatCurrency = (val) => {
     const num = Number(val) || 0;
@@ -1321,8 +1354,10 @@ export default function App() {
   const handleSaveContract = (formData) => {
     const assignedUser = users.find(u => u.id === formData.assignedTo);
     const vb = getVatBreakdown(formData);
+    const normalizedCode = formatContractCode(formData.code);
     const contractPayload = {
       ...formData,
+      code: normalizedCode,
       manager: assignedUser ? assignedUser.fullName : (formData.manager || ''),
       vatRate: vb.rate,
       vatAmount: String(vb.totalVat),
@@ -1449,7 +1484,7 @@ export default function App() {
       const st = calculateStatus(c).label;
       return [
         i + 1,
-        `"${c.code}"`,
+        `"${formatContractCode(c.code)}"`,
         `"${c.name.replace(/"/g, '""')}"`,
         `"${c.partner.replace(/"/g, '""')}"`,
         formatDate(c.signedAt),
@@ -1546,6 +1581,11 @@ export default function App() {
       return;
     }
 
+    const normalizedOrderData = {
+      ...formData,
+      contractNumber: formData.contractNumber ? formatContractCode(formData.contractNumber) : ''
+    };
+
     const nowStr = new Date().toLocaleString('vi-VN');
     const fieldLabels = {
       cvNumber: 'Số CV', cvDate: 'Ngày CV', deliveryDate: 'Ngày hết hạn giao hàng',
@@ -1558,13 +1598,13 @@ export default function App() {
       contractNumber: 'Số Hợp đồng'
     };
 
-    if (formData.id) {
+    if (normalizedOrderData.id) {
       setOrders(prev => prev.map(existing => {
-        if (existing.id !== formData.id) return existing;
+        if (existing.id !== normalizedOrderData.id) return existing;
         const changes = [];
         Object.keys(fieldLabels).forEach(key => {
-          if ((existing[key] || '') !== (formData[key] || '')) {
-            changes.push(`${fieldLabels[key]}: "${existing[key] || 'Trống'}" → "${formData[key] || 'Trống'}"`);
+          if ((existing[key] || '') !== (normalizedOrderData[key] || '')) {
+            changes.push(`${fieldLabels[key]}: "${existing[key] || 'Trống'}" → "${normalizedOrderData[key] || 'Trống'}"`);
           }
         });
         const newHistoryEntry = {
@@ -1577,7 +1617,7 @@ export default function App() {
         };
         return {
           ...existing,
-          ...formData,
+          ...normalizedOrderData,
           updatedAt: nowStr,
           history: [newHistoryEntry, ...(existing.history || [])]
         };
@@ -1585,7 +1625,7 @@ export default function App() {
       showToast('Cập nhật tiến độ đơn hàng thành công!');
     } else {
       const newOrder = {
-        ...formData,
+        ...normalizedOrderData,
         id: 'dh-' + Date.now(),
         createdBy: currentUser.id,
         createdByName: currentUser.fullName,
@@ -1597,7 +1637,7 @@ export default function App() {
           userId: currentUser.id,
           userName: currentUser.fullName,
           action: 'Tạo mới đơn hàng',
-          details: `Khởi tạo đơn hàng số ${formData.orderNumber || '(Chưa nhập số)'}`
+          details: `Khởi tạo đơn hàng số ${normalizedOrderData.orderNumber || '(Chưa nhập số)'}`
         }]
       };
       setOrders(prev => [newOrder, ...prev]);
@@ -2265,7 +2305,7 @@ export default function App() {
                     <thead className="text-[11px] text-slate-700 font-bold uppercase bg-slate-200/80 sticky top-0 z-10 border-b border-slate-300">
                       <tr>
                         <th className="px-3 py-2.5 w-11">STT</th>
-                        <th className="px-3 py-2.5 w-28 cursor-pointer hover:text-slate-900" onClick={() => handleSort('code')}>
+                        <th className="px-3 py-2.5 w-36 cursor-pointer hover:text-slate-900" onClick={() => handleSort('code')}>
                           <div className="flex items-center gap-1">Số HĐ <ArrowUpDown size={11} /></div>
                         </th>
                         <th className="px-3 py-2.5 pr-3">Tên HĐ &amp; Đối tác</th>
@@ -2283,6 +2323,7 @@ export default function App() {
                         const status = calculateStatus(contract);
                         const percent = Number(contract.totalValue) > 0 ? Math.min(100, (totalImport / Number(contract.totalValue)) * 100) : 0;
                         const rowNumber = (currentPage - 1) * itemsPerPage + index + 1;
+                        const displayCode = formatContractCode(contract.code);
 
                         return (
                           <tr
@@ -2291,7 +2332,7 @@ export default function App() {
                             className="hover:bg-slate-100/90 transition-colors cursor-pointer"
                           >
                             <td className="px-3 py-2.5 text-slate-500 truncate">{rowNumber}</td>
-                            <td className="px-3 py-2.5 font-mono font-semibold text-blue-700 truncate" title={contract.code}>{contract.code}</td>
+                            <td className="px-3 py-2.5 font-mono font-semibold text-blue-700 truncate" title={displayCode}>{displayCode}</td>
                             <td className="px-3 py-2.5 pr-3 truncate">
                               <div className="font-semibold text-slate-800 truncate" title={contract.name}>{contract.name}</div>
                               <div className="text-[11px] text-slate-500 mt-0.5 truncate" title={contract.partner}>{contract.partner}</div>
@@ -2380,6 +2421,7 @@ export default function App() {
             const totalImportedVat = (activeContract.imports || []).reduce((s, item) => s + getVatBreakdown(item).totalVat, 0);
             const remainingValue = Number(activeContract.totalValue || 0) - totalImported;
             const editable = canEditContract(activeContract);
+            const displayCode = formatContractCode(activeContract.code);
 
             return (
               <div className="max-w-5xl mx-auto space-y-4 pb-8">
@@ -2423,7 +2465,7 @@ export default function App() {
                     <div>
                       <div className="flex flex-wrap items-center gap-2.5">
                         <span className="font-mono text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200 px-2.5 py-0.5 rounded-lg">
-                          {activeContract.code}
+                          {displayCode}
                         </span>
                         <span className={`inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-xs font-semibold border ${status.color}`}>
                           <span>{status.icon}</span>
@@ -2871,7 +2913,7 @@ export default function App() {
               { title: '4. Quyết định phê duyệt', done: !!(activeOrder.decisionNumber || activeOrder.decisionDate), items: [`Số QĐ: ${activeOrder.decisionNumber || '---'}`, `Ngày QĐ: ${formatDate(activeOrder.decisionDate)}`] },
               { title: '5. Thư mời & Mở thầu', done: !!(activeOrder.invitationNumber || activeOrder.invitationDate || activeOrder.openingDate), items: [`Số Thư mời: ${activeOrder.invitationNumber || '---'} (${formatDate(activeOrder.invitationDate)})`, `Ngày mở: ${formatDate(activeOrder.openingDate)}`] },
               { title: '6. QĐ Lựa chọn Nhà cung cấp', done: !!(activeOrder.supplierDecisionNumber || activeOrder.supplierDecisionDate), items: [`Số QĐ LC NCC: ${activeOrder.supplierDecisionNumber || '---'}`, `Ngày QĐ LC NCC: ${formatDate(activeOrder.supplierDecisionDate)}`] },
-              { title: '7. Ký kết Hợp đồng', done: !!(activeOrder.contractNumber || activeOrder.contractDate), items: [`Số Hợp đồng: ${activeOrder.contractNumber || '---'}`, `Ngày Hợp đồng: ${formatDate(activeOrder.contractDate)}`] },
+              { title: '7. Ký kết Hợp đồng', done: !!(activeOrder.contractNumber || activeOrder.contractDate), items: [`Số Hợp đồng: ${activeOrder.contractNumber ? formatContractCode(activeOrder.contractNumber) : '---'}`, `Ngày Hợp đồng: ${formatDate(activeOrder.contractDate)}`] },
             ];
 
             return (
@@ -3425,6 +3467,7 @@ export default function App() {
       {/* MODAL IN HỢP ĐỒNG / GIẤY XÁC NHẬN QUYẾT TOÁN HỢP ĐỒNG (KHỔ A4) */}
       {settlementPrintModal.open && settlementPrintModal.contract && (() => {
         const c = settlementPrintModal.contract;
+        const displayCode = formatContractCode(c.code);
         const cVat = getVatBreakdown(c);
         const importsList = c.imports || [];
 
@@ -3558,7 +3601,7 @@ export default function App() {
                       XÁC NHẬN
                     </div>
                     <div className="text-center font-bold text-[14pt] mt-1">
-                      Thực hiện hợp đồng số {c.code} ngày {formatDate(c.signedAt)}
+                      Thực hiện hợp đồng số {displayCode} ngày {formatDate(c.signedAt)}
                     </div>
                     <div className="text-center font-bold text-[14pt] mt-0.5">
                       của {c.partner}
@@ -3567,8 +3610,8 @@ export default function App() {
                     <div className="mt-6 space-y-2">
                       <p>
                         {settlementPrintModal.includeAppendix
-                          ? `Căn cứ Hợp đồng số ${c.code} ngày ${formatDate(c.signedAt)} và phụ lục hợp đồng hai bên đã ký.`
-                          : `Căn cứ Hợp đồng số ${c.code} ngày ${formatDate(c.signedAt)} hai bên đã ký.`}
+                          ? `Căn cứ Hợp đồng số ${displayCode} ngày ${formatDate(c.signedAt)} và phụ lục hợp đồng hai bên đã ký.`
+                          : `Căn cứ Hợp đồng số ${displayCode} ngày ${formatDate(c.signedAt)} hai bên đã ký.`}
                       </p>
                       <p>
                         Căn cứ các thông báo giao hàng và biên bản kiểm nhập từng đợt giao hàng.
@@ -3604,16 +3647,28 @@ export default function App() {
                         <span>{formatNumberPlain(cVat.base)} đồng</span>
                       </div>
                       {cVat.rate === 'MIXED' ? (
-                        <>
-                          <div className="flex justify-between">
-                            <span>+ Giá trị thuế VAT 8%:</span>
-                            <span>{formatNumberPlain(cVat.vat8)} đồng</span>
-                          </div>
+                        cVat.vat8 > 0 && cVat.vat10 > 0 ? (
+                          <>
+                            <div className="flex justify-between">
+                              <span>+ Giá trị thuế VAT 8%:</span>
+                              <span>{formatNumberPlain(cVat.vat8)} đồng</span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span>+ Giá trị thuế VAT 10%:</span>
+                              <span>{formatNumberPlain(cVat.vat10)} đồng</span>
+                            </div>
+                          </>
+                        ) : cVat.vat10 > 0 ? (
                           <div className="flex justify-between">
                             <span>+ Giá trị thuế VAT 10%:</span>
                             <span>{formatNumberPlain(cVat.vat10)} đồng</span>
                           </div>
-                        </>
+                        ) : (
+                          <div className="flex justify-between">
+                            <span>+ Giá trị thuế VAT 8%:</span>
+                            <span>{formatNumberPlain(cVat.vat8)} đồng</span>
+                          </div>
+                        )
                       ) : (
                         <div className="flex justify-between">
                           <span>+ Giá trị thuế VAT {cVat.rate}%:</span>
@@ -3682,7 +3737,7 @@ export default function App() {
                     </div>
 
                     <div className="space-y-1.5 mt-4">
-                      <div><strong>Số hợp đồng:</strong> {c.code} (Ngày ký: {formatDate(c.signedAt)} — Hết hạn: {formatDate(c.expiresAt)})</div>
+                      <div><strong>Số hợp đồng:</strong> {displayCode} (Ngày ký: {formatDate(c.signedAt)} — Hết hạn: {formatDate(c.expiresAt)})</div>
                       <div><strong>Nội dung hợp đồng:</strong> {c.name}</div>
                       <div><strong>Nhà cung cấp:</strong> {c.partner}</div>
                       <div><strong>Giá trị ký HĐ (có VAT):</strong> {formatNumberPlain(cVat.grandTotal)} đồng (Tiền hàng: {formatNumberPlain(cVat.base)} + VAT: {formatNumberPlain(cVat.totalVat)})</div>
@@ -4033,14 +4088,21 @@ export default function App() {
               >
                 <div>
                   <label className="block text-slate-700 font-semibold mb-1">Số hợp đồng *</label>
-                  <input
-                    required
-                    type="text"
-                    placeholder="VD: 125/2026/HĐMB-VT"
-                    value={d.code}
-                    onChange={e => setContractModal({ ...contractModal, data: { ...d, code: e.target.value } })}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
-                  />
+                  <div className="flex items-center">
+                    <input
+                      required
+                      type="text"
+                      placeholder="VD: 125 (tự gắn /HĐ-TCS-KH)"
+                      value={d.code}
+                      onChange={e => setContractModal({ ...contractModal, data: { ...d, code: e.target.value } })}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-l-xl px-3 py-2 text-slate-900 font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
+                    />
+                    {!/\/HĐ-TCS-KH$/i.test((d.code || '').trim()) && (
+                      <span className="px-2.5 py-2 bg-slate-200 border border-l-0 border-slate-300 rounded-r-xl text-[11px] font-mono font-bold text-slate-700 shrink-0">
+                        /HĐ-TCS-KH
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 <div>
@@ -4904,7 +4966,7 @@ export default function App() {
                   <label className="block text-slate-700 font-semibold mb-1">15. Số Hợp đồng</label>
                   <input
                     type="text"
-                    placeholder="Nhập số hợp đồng"
+                    placeholder="VD: 125 (tự gắn /HĐ-TCS-KH)"
                     value={orderModal.data.contractNumber}
                     onChange={e => updateOrderField('contractNumber', e.target.value)}
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
