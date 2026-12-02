@@ -2217,7 +2217,7 @@ export default function App() {
       <style>{`
         @page {
           size: A4 portrait;
-          margin: 20mm 15mm 20mm 30mm;
+          margin: 18mm 12mm 18mm 15mm;
         }
         @media print {
           body * {
@@ -4545,7 +4545,7 @@ export default function App() {
                   fontFamily: '"Times New Roman", Times, serif',
                   lineHeight: 1.4
                 }}
-                className="w-full max-w-[210mm] min-h-[297mm] bg-white shadow-2xl pt-[20mm] pb-[20mm] pl-[30mm] pr-[15mm] text-black text-[14pt]"
+                className="w-full max-w-[210mm] min-h-[297mm] bg-white shadow-2xl pt-[18mm] pb-[18mm] pl-[15mm] pr-[12mm] text-black text-[14pt]"
               >
                 {settlementPrintModal.docType === 'SETTLEMENT_CERT' ? (
                   <div>
@@ -4692,14 +4692,14 @@ export default function App() {
                 ) : settlementPrintModal.docType === 'PAYMENT_REQUEST' ? (
                   <div className="text-[13.5pt] leading-relaxed">
                     {/* Quốc hiệu / Đơn vị & Mẫu số 05 - TT */}
-                    <div className="flex justify-between items-start gap-4">
-                      <div>
-                        <div className="font-bold uppercase text-[12.5pt]">CÔNG TY CỔ PHẦN THAN CAO SƠN - TKV</div>
-                        <div className="text-[12pt]">Địa chỉ: Phường Cửa Ông - Thành Phố Quảng Ninh</div>
+                    <div className="flex justify-between items-start gap-2">
+                      <div className="shrink-0">
+                        <div className="font-bold uppercase text-[12pt] whitespace-nowrap">CÔNG TY CỔ PHẦN THAN CAO SƠN - TKV</div>
+                        <div className="text-[11.5pt] whitespace-nowrap">Địa chỉ: Phường Cửa Ông - Thành Phố Quảng Ninh</div>
                       </div>
                       <div className="text-center shrink-0">
-                        <div className="font-bold italic text-[12pt]">Mẫu số: 05 - TT</div>
-                        <div className="italic text-[10.5pt] leading-tight">
+                        <div className="font-bold italic text-[11.5pt] whitespace-nowrap">Mẫu số: 05 - TT</div>
+                        <div className="italic text-[10pt] leading-tight">
                           (Kèm theo Thông tư số 99/2025/TT-BTC
                           <br />
                           ngày 27 tháng 10 năm 2025 của Bộ trưởng Bộ Tài chính)
