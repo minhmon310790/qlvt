@@ -2216,8 +2216,8 @@ export default function App() {
       {/* STYLE IN ẤN KHỔ A4 CHO GIẤY XÁC NHẬN QUYẾT TOÁN */}
       <style>{`
         @page {
-          size: A4 portrait;
-          margin: 18mm 12mm 18mm 15mm;
+          size: ${settlementPrintModal.docType === 'PAYMENT_REQUEST' ? 'A5 landscape' : 'A4 portrait'};
+          margin: ${settlementPrintModal.docType === 'PAYMENT_REQUEST' ? '8mm 10mm 8mm 12mm' : '18mm 12mm 18mm 15mm'};
         }
         @media print {
           body * {
@@ -4345,7 +4345,10 @@ export default function App() {
                     onClick={() => window.print()}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold shadow-md"
                   >
-                    <Printer size={14} /> In ngay (Khổ A4)
+                    <Printer size={14} />{' '}
+                    {settlementPrintModal.docType === 'PAYMENT_REQUEST'
+                      ? 'In ngay (Khổ A5 Ngang)'
+                      : 'In ngay (Khổ A4)'}
                   </button>
                   <button
                     type="button"
@@ -4543,9 +4546,13 @@ export default function App() {
                 id="printable-settlement-area"
                 style={{
                   fontFamily: '"Times New Roman", Times, serif',
-                  lineHeight: 1.4
+                  lineHeight: settlementPrintModal.docType === 'PAYMENT_REQUEST' ? 1.25 : 1.4
                 }}
-                className="w-full max-w-[210mm] min-h-[297mm] bg-white shadow-2xl pt-[18mm] pb-[18mm] pl-[15mm] pr-[12mm] text-black text-[14pt]"
+                className={
+                  settlementPrintModal.docType === 'PAYMENT_REQUEST'
+                    ? 'w-full max-w-[210mm] min-h-[148mm] bg-white shadow-2xl pt-[8mm] pb-[8mm] pl-[12mm] pr-[10mm] text-black text-[11.5pt]'
+                    : 'w-full max-w-[210mm] min-h-[297mm] bg-white shadow-2xl pt-[18mm] pb-[18mm] pl-[15mm] pr-[12mm] text-black text-[14pt]'
+                }
               >
                 {settlementPrintModal.docType === 'SETTLEMENT_CERT' ? (
                   <div>
@@ -4690,16 +4697,16 @@ export default function App() {
                     </div>
                   </div>
                 ) : settlementPrintModal.docType === 'PAYMENT_REQUEST' ? (
-                  <div className="text-[13.5pt] leading-relaxed">
-                    {/* Quốc hiệu / Đơn vị & Mẫu số 05 - TT */}
+                  <div className="text-[11.5pt] leading-[1.25]">
+                    {/* Quốc hiệu / Đơn vị & Mẫu số 05 - TT (Khổ A5 in ngang) */}
                     <div className="flex justify-between items-start gap-2">
                       <div className="shrink-0">
-                        <div className="font-bold uppercase text-[12pt] whitespace-nowrap">CÔNG TY CỔ PHẦN THAN CAO SƠN - TKV</div>
-                        <div className="text-[11.5pt] whitespace-nowrap">Địa chỉ: Phường Cửa Ông - Thành Phố Quảng Ninh</div>
+                        <div className="font-bold uppercase text-[10.5pt] whitespace-nowrap">CÔNG TY CỔ PHẦN THAN CAO SƠN - TKV</div>
+                        <div className="text-[10pt] whitespace-nowrap">Địa chỉ: Phường Cửa Ông - Thành Phố Quảng Ninh</div>
                       </div>
                       <div className="text-center shrink-0">
-                        <div className="font-bold italic text-[11.5pt] whitespace-nowrap">Mẫu số: 05 - TT</div>
-                        <div className="italic text-[10pt] leading-tight">
+                        <div className="font-bold italic text-[10.5pt] whitespace-nowrap">Mẫu số: 05 - TT</div>
+                        <div className="italic text-[8.5pt] leading-tight">
                           (Kèm theo Thông tư số 99/2025/TT-BTC
                           <br />
                           ngày 27 tháng 10 năm 2025 của Bộ trưởng Bộ Tài chính)
@@ -4708,17 +4715,17 @@ export default function App() {
                     </div>
 
                     {/* Tiêu đề Giấy đề nghị thanh toán */}
-                    <div className="text-center mt-6 mb-5">
-                      <div className="font-bold uppercase text-[16pt] text-blue-800 print:text-blue-900 tracking-wide">
+                    <div className="text-center mt-2.5 mb-2">
+                      <div className="font-bold uppercase text-[13.5pt] text-blue-800 print:text-blue-900 tracking-wide">
                         GIẤY ĐỀ NGHỊ THANH TOÁN
                       </div>
-                      <div className="text-[13pt] mt-0.5">
+                      <div className="text-[11pt] mt-0.5">
                         {settlementPrintModal.paymentDateText}
                       </div>
                     </div>
 
                     {/* Nội dung chi tiết */}
-                    <div className="space-y-2">
+                    <div className="space-y-1">
                       <div className="font-bold italic">
                         Kính gửi: Ông Giám đốc Công ty.
                       </div>
@@ -4750,9 +4757,9 @@ export default function App() {
                         Đề nghị Ông Giám đốc cho thanh toán theo thông tin sau:
                       </div>
 
-                      <div className="grid grid-cols-[140px_1fr] gap-y-1.5 pt-1">
+                      <div className="grid grid-cols-[115px_1fr] gap-y-0.5 pt-0.5">
                         <div>Tên công ty:</div>
-                        <div>{c.partner}</div>
+                        <div className="font-semibold">{c.partner}</div>
                         <div>Số TK:</div>
                         <div>{settlementPrintModal.paymentBankAccount || '................................................'}</div>
                         <div>Ngân hàng:</div>
@@ -4761,7 +4768,7 @@ export default function App() {
                     </div>
 
                     {/* 4 cột chữ ký theo Mẫu số 05 - TT */}
-                    <div className="grid grid-cols-[1.35fr_1.05fr_0.9fr_0.7fr] text-center mt-8 gap-1 break-inside-avoid text-[11.5pt]">
+                    <div className="grid grid-cols-[1.35fr_1.05fr_0.9fr_0.7fr] text-center mt-8 mb-4 pb-4 gap-1 break-inside-avoid text-[11.5pt]">
                       <div>
                         <div className="font-bold whitespace-nowrap">Người đề nghị thanh toán</div>
                         <div className="h-24"></div>
