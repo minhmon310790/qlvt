@@ -2727,18 +2727,22 @@ export default function App() {
             </div>
 
             {view === 'tasks' ? (
-              currentUser?.role === 'ADMIN' && (
-                <button
-                  onClick={() => setTaskModal({
-                    open: true,
-                    data: { title: '', description: '', startDate: getToday(), dueDate: getToday(), assigneeIds: [] }
-                  })}
-                  className="flex items-center gap-1.5 bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold px-3 py-2 rounded-xl shadow-sm transition-all active:scale-95"
-                >
-                  <Plus size={15} />
-                  <span>Giao việc</span>
-                </button>
-              )
+              <button
+                onClick={() => setTaskModal({
+                  open: true,
+                  data: {
+                    title: '',
+                    description: '',
+                    startDate: getToday(),
+                    dueDate: getToday(),
+                    assigneeIds: currentUser?.role === 'ADMIN' ? [] : [currentUser?.id].filter(Boolean)
+                  }
+                })}
+                className="flex items-center gap-1.5 bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold px-3 py-2 rounded-xl shadow-sm transition-all active:scale-95"
+              >
+                <Plus size={15} />
+                <span>{currentUser?.role === 'ADMIN' ? 'Giao việc' : 'Đặt nhắc nhở'}</span>
+              </button>
             ) : (view === 'orders' || view === 'order_detail') ? (
               <button
                 onClick={() => openOrderFormModal()}
@@ -4382,7 +4386,7 @@ export default function App() {
                       {filteredTasks.length === 0 && (
                         <tr>
                           <td colSpan={7} className="text-center py-12 text-slate-400 text-xs">
-                            Chưa có công việc nào phù hợp. {currentUser?.role === 'ADMIN' ? 'Nhấn "+ Giao việc" ở góc trên bên phải để giao việc mới.' : ''}
+                            Chưa có công việc nào phù hợp. Nhấn <strong>"+ {currentUser?.role === 'ADMIN' ? 'Giao việc' : 'Đặt nhắc nhở'}"</strong> ở góc trên bên phải để thêm việc mới.
                           </td>
                         </tr>
                       )}
@@ -5195,12 +5199,14 @@ export default function App() {
         );
       })()}
 
-      {/* MODAL 5: GIAO VIỆC MỚI */}
+      {/* MODAL 5: GIAO VIỆC MỚI / TỰ ĐẶT NHẮC NHỞ */}
       {taskModal.open && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl">
             <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-              <h3 className="text-sm font-bold text-slate-800">Giao việc mới cho nhân viên</h3>
+              <h3 className="text-sm font-bold text-slate-800">
+                {currentUser?.role === 'ADMIN' ? 'Giao việc mới (hoặc tự đặt nhắc nhở)' : 'Tự tạo công việc / Đặt nhắc nhở cá nhân'}
+              </h3>
               <button onClick={() => setTaskModal({ open: false, data: null })} className="text-slate-400 hover:text-slate-700"><X size={18} /></button>
             </div>
             <form
@@ -5258,9 +5264,29 @@ export default function App() {
               </div>
 
               <div>
-                <label className="block text-slate-700 font-semibold mb-1.5">Chọn một hoặc nhiều nhân viên thực hiện *</label>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-slate-700 font-semibold">
+                    {currentUser?.role === 'ADMIN' ? 'Chọn người thực hiện (có thể chọn chính mình) *' : 'Người thực hiện (Tự đặt nhắc nhở cho bản thân) *'}
+                  </label>
+                  {currentUser?.role === 'ADMIN' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!currentUser?.id) return;
+                        const exists = taskModal.data.assigneeIds.includes(currentUser.id);
+                        const nextIds = exists
+                          ? taskModal.data.assigneeIds.filter(id => id !== currentUser.id)
+                          : [...taskModal.data.assigneeIds, currentUser.id];
+                        setTaskModal({ ...taskModal, data: { ...taskModal.data, assigneeIds: nextIds } });
+                      }}
+                      className="text-[11px] font-bold text-blue-700 hover:underline"
+                    >
+                      {taskModal.data.assigneeIds.includes(currentUser?.id) ? '✓ Đã chọn bản thân' : '+ Giao cho chính mình'}
+                    </button>
+                  )}
+                </div>
                 <div className="max-h-40 overflow-y-auto bg-slate-50 border border-slate-300 rounded-xl p-2 space-y-1.5">
-                  {users.map(u => {
+                  {(currentUser?.role === 'ADMIN' ? users : users.filter(u => u.id === currentUser?.id)).map(u => {
                     const checked = taskModal.data.assigneeIds.includes(u.id);
                     return (
                       <label
@@ -5274,6 +5300,7 @@ export default function App() {
                             type="checkbox"
                             checked={checked}
                             onChange={() => {
+                              if (currentUser?.role !== 'ADMIN') return;
                               const nextIds = checked
                                 ? taskModal.data.assigneeIds.filter(id => id !== u.id)
                                 : [...taskModal.data.assigneeIds, u.id];
@@ -5281,7 +5308,9 @@ export default function App() {
                             }}
                             className="rounded border-slate-300 text-blue-600 focus:ring-0"
                           />
-                          <span className="text-slate-800 font-semibold">{u.fullName}</span>
+                          <span className="text-slate-800 font-semibold">
+                            {u.fullName} {u.id === currentUser?.id ? '(Tôi - Nhắc nhở)' : ''}
+                          </span>
                         </div>
                         <span className="text-[10px] text-slate-500 font-mono">{u.username} ({u.role})</span>
                       </label>
