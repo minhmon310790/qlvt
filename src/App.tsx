@@ -310,18 +310,84 @@ const diffDays = (date1Str, date2Str) => {
 };
 
 // --- ORDER STAGE & VALIDATION ENGINE ---
+const getNormalizedOrderRounds = (order) => {
+  if (Array.isArray(order?.rounds) && order.rounds.length > 0) {
+    return order.rounds.map((r, idx) => ({
+      id: r.id || `round-${idx + 1}`,
+      roundName: r.roundName || `Đợt ${idx + 1}`,
+      itemsNote: r.itemsNote || '',
+      invitationNumber: r.invitationNumber || '',
+      invitationDate: r.invitationDate || '',
+      openingDate: r.openingDate || '',
+      supplierDecisionNumber: r.supplierDecisionNumber || '',
+      supplierDecisionDate: r.supplierDecisionDate || '',
+      contracts: Array.isArray(r.contracts) && r.contracts.length > 0
+        ? r.contracts
+        : (r.contractNumber || r.contractDate
+            ? [{ id: `rc-${idx}-1`, partner: r.partner || '', contractNumber: r.contractNumber || '', contractDate: r.contractDate || '' }]
+            : [])
+    }));
+  }
+  const hasLegacyRoundData = !!(
+    order?.invitationNumber ||
+    order?.invitationDate ||
+    order?.openingDate ||
+    order?.supplierDecisionNumber ||
+    order?.supplierDecisionDate ||
+    order?.contractNumber ||
+    order?.contractDate
+  );
+  if (hasLegacyRoundData) {
+    return [{
+      id: 'round-legacy-1',
+      roundName: 'Đợt 1 (Lần 1)',
+      itemsNote: '',
+      invitationNumber: order.invitationNumber || '',
+      invitationDate: order.invitationDate || '',
+      openingDate: order.openingDate || '',
+      supplierDecisionNumber: order.supplierDecisionNumber || '',
+      supplierDecisionDate: order.supplierDecisionDate || '',
+      contracts: (order.contractNumber || order.contractDate)
+        ? [{ id: 'rc-legacy-1', partner: '', contractNumber: order.contractNumber || '', contractDate: order.contractDate || '' }]
+        : []
+    }];
+  }
+  return [];
+};
+
 const calculateOrderStage = (order) => {
-  if (order.contractNumber || order.contractDate) {
-    return { key: 'CONTRACTED', step: 7, label: 'Đã ký Hợp đồng', color: 'bg-purple-50 text-purple-700 border-purple-200', icon: '🟣' };
+  const rounds = getNormalizedOrderRounds(order);
+  const allContracts = rounds.flatMap(r => r.contracts || []).filter(c => c.contractNumber || c.contractDate);
+  const totalRounds = rounds.length;
+  const suffix = totalRounds > 1 ? ` (${totalRounds} đợt)` : '';
+
+  if (allContracts.length > 0) {
+    const hasPendingRound = rounds.some(r => !(r.contracts || []).some(c => c.contractNumber || c.contractDate));
+    if (hasPendingRound) {
+      return {
+        key: 'CONTRACTED',
+        step: 7,
+        label: `Đã ký ${allContracts.length} HĐ • Đang chào tiếp${suffix}`,
+        color: 'bg-purple-50 text-purple-700 border-purple-200',
+        icon: '🟣'
+      };
+    }
+    return {
+      key: 'CONTRACTED',
+      step: 7,
+      label: `Đã ký ${allContracts.length} Hợp đồng${suffix}`,
+      color: 'bg-purple-50 text-purple-700 border-purple-200',
+      icon: '🟣'
+    };
   }
-  if (order.supplierDecisionNumber || order.supplierDecisionDate) {
-    return { key: 'SUPPLIER_SELECTED', step: 6, label: 'Đã có QĐ LC NCC', color: 'bg-emerald-50 text-emerald-700 border-emerald-200', icon: '🟢' };
+  if (rounds.some(r => r.supplierDecisionNumber || r.supplierDecisionDate)) {
+    return { key: 'SUPPLIER_SELECTED', step: 6, label: `Đã có QĐ LC NCC${suffix}`, color: 'bg-emerald-50 text-emerald-700 border-emerald-200', icon: '🟢' };
   }
-  if (order.openingDate) {
-    return { key: 'OPENED', step: 5, label: 'Đã mở thầu/chào giá', color: 'bg-teal-50 text-teal-700 border-teal-200', icon: '🟢' };
+  if (rounds.some(r => r.openingDate)) {
+    return { key: 'OPENED', step: 5, label: `Đã mở thầu/chào giá${suffix}`, color: 'bg-teal-50 text-teal-700 border-teal-200', icon: '🟢' };
   }
-  if (order.invitationNumber || order.invitationDate) {
-    return { key: 'INVITED', step: 4, label: 'Đã phát hành Thư mời', color: 'bg-blue-50 text-blue-700 border-blue-200', icon: '🔵' };
+  if (rounds.some(r => r.invitationNumber || r.invitationDate)) {
+    return { key: 'INVITED', step: 4, label: `Đã phát hành Thư mời${suffix}`, color: 'bg-blue-50 text-blue-700 border-blue-200', icon: '🔵' };
   }
   if (order.decisionNumber || order.decisionDate) {
     return { key: 'DECISION_MADE', step: 3, label: 'Đã có Quyết định', color: 'bg-indigo-50 text-indigo-700 border-indigo-200', icon: '🔵' };
@@ -338,7 +404,7 @@ const calculateOrderStage = (order) => {
 const validateOrderData = (data, allOrders) => {
   const errors = {};
   const trimDec = (data.decisionNumber || '').trim().toLowerCase();
-  const trimInv = (data.invitationNumber || '').trim().toLowerCase();
+  const rounds = getNormalizedOrderRounds(data);
 
   // 1. Kiểm tra trùng lặp Số Quyết định & Số Thư mời trên toàn hệ thống
   if (trimDec) {
@@ -348,14 +414,34 @@ const validateOrderData = (data, allOrders) => {
     }
   }
 
-  if (trimInv) {
-    const dupInv = allOrders.find(o => o.id !== data.id && (o.invitationNumber || '').trim().toLowerCase() === trimInv);
-    if (dupInv) {
-      errors.invitationNumber = 'Số Thư mời này đã tồn tại ở đơn hàng khác!';
+  const seenInvInCurrent = new Set();
+  for (let i = 0; i < rounds.length; i++) {
+    const r = rounds[i];
+    const trimInv = (r.invitationNumber || '').trim().toLowerCase();
+    if (trimInv) {
+      if (seenInvInCurrent.has(trimInv)) {
+        errors[`round_${i}_invitationNumber`] = 'Số Thư mời này bị trùng giữa các đợt trong cùng đơn hàng!';
+      } else {
+        seenInvInCurrent.add(trimInv);
+        const dupInvOther = allOrders.find(o => {
+          if (o.id === data.id) return false;
+          const otherRounds = getNormalizedOrderRounds(o);
+          return otherRounds.some(or => (or.invitationNumber || '').trim().toLowerCase() === trimInv);
+        });
+        if (dupInvOther) {
+          errors[`round_${i}_invitationNumber`] = `Số Thư mời này đã tồn tại ở đơn hàng ${dupInvOther.orderNumber || 'khác'}!`;
+        }
+      }
+    }
+    if (r.invitationDate && data.decisionDate && diffDays(r.invitationDate, data.decisionDate) < 0) {
+      errors[`round_${i}_invitationDate`] = 'Ngày Thư mời phải lớn hơn hoặc bằng Ngày Quyết định.';
+    }
+    if (r.openingDate && r.invitationDate && diffDays(r.openingDate, r.invitationDate) < 0) {
+      errors[`round_${i}_openingDate`] = 'Ngày mở thầu phải lớn hơn hoặc bằng Ngày Thư mời.';
     }
   }
 
-  // 2. Kiểm tra trình tự ngày tháng
+  // 2. Kiểm tra trình tự ngày tháng chung
   if (data.orderDate && data.cvDate && /^\d{4}-\d{2}-\d{2}$/.test(data.cvDate.trim()) && diffDays(data.orderDate, data.cvDate) < 0) {
     errors.orderDate = 'Ngày đơn hàng phải lớn hơn hoặc bằng Ngày CV.';
   }
@@ -378,10 +464,6 @@ const validateOrderData = (data, allOrders) => {
 
   if (data.decisionDate && data.estimateDate && diffDays(data.decisionDate, data.estimateDate) < 0) {
     errors.decisionDate = 'Ngày Quyết định phải lớn hơn hoặc bằng Ngày Dự toán.';
-  }
-
-  if (data.invitationDate && data.decisionDate && diffDays(data.invitationDate, data.decisionDate) < 0) {
-    errors.invitationDate = 'Ngày Thư mời phải lớn hơn hoặc bằng Ngày Quyết định.';
   }
 
   return errors;
@@ -1471,11 +1553,22 @@ export default function App() {
       const stage = calculateOrderStage(o).key;
       const matchStage = orderStageFilter === 'ALL' || stage === orderStageFilter;
       const q = orderSearchQuery.toLowerCase().trim();
+      const orderRounds = getNormalizedOrderRounds(o);
+      const matchInRounds = orderRounds.some(r =>
+        (r.invitationNumber || '').toLowerCase().includes(q) ||
+        (r.supplierDecisionNumber || '').toLowerCase().includes(q) ||
+        (r.roundName || '').toLowerCase().includes(q) ||
+        (r.contracts || []).some(c =>
+          (c.contractNumber || '').toLowerCase().includes(q) ||
+          (c.partner || '').toLowerCase().includes(q)
+        )
+      );
       const matchSearch = !q || 
         (o.orderNumber || '').toLowerCase().includes(q) ||
         (o.cvNumber || '').toLowerCase().includes(q) ||
         (o.decisionNumber || '').toLowerCase().includes(q) ||
-        (o.invitationNumber || '').toLowerCase().includes(q);
+        (o.invitationNumber || '').toLowerCase().includes(q) ||
+        matchInRounds;
       const matchFrom = !orderDateFrom || (o.orderDate && o.orderDate >= orderDateFrom);
       const matchTo = !orderDateTo || (o.orderDate && o.orderDate <= orderDateTo);
       return matchStage && matchSearch && matchFrom && matchTo;
@@ -1969,9 +2062,32 @@ export default function App() {
       return;
     }
 
+    const cleanedRounds = getNormalizedOrderRounds(formData).map((r, idx) => ({
+      ...r,
+      roundName: (r.roundName || '').trim() || `Đợt ${idx + 1} (Lần ${idx + 1})`,
+      contracts: (r.contracts || [])
+        .filter(c => (c.contractNumber || '').trim() || (c.contractDate || '').trim() || (c.partner || '').trim())
+        .map(c => ({
+          ...c,
+          contractNumber: c.contractNumber ? formatContractCode(c.contractNumber) : ''
+        }))
+    }));
+
+    const firstRound = cleanedRounds[0] || {};
+    const allRoundContracts = cleanedRounds.flatMap(r => r.contracts || []);
+    const firstContract = allRoundContracts[0] || {};
+
     const normalizedOrderData = {
       ...formData,
-      contractNumber: formData.contractNumber ? formatContractCode(formData.contractNumber) : ''
+      rounds: cleanedRounds,
+      // Đồng bộ ngược lại các trường phẳng để tương thích tìm kiếm/hiển thị cũ
+      invitationNumber: cleanedRounds.map(r => r.invitationNumber).filter(Boolean).join(', '),
+      invitationDate: firstRound.invitationDate || '',
+      openingDate: firstRound.openingDate || '',
+      supplierDecisionNumber: cleanedRounds.map(r => r.supplierDecisionNumber).filter(Boolean).join(', '),
+      supplierDecisionDate: firstRound.supplierDecisionDate || '',
+      contractDate: firstContract.contractDate || '',
+      contractNumber: allRoundContracts.map(c => c.contractNumber).filter(Boolean).join(', ')
     };
 
     const nowStr = new Date().toLocaleString('vi-VN');
@@ -1980,10 +2096,8 @@ export default function App() {
       orderNumber: 'Số đơn hàng', orderDate: 'Ngày đơn hàng', tmtkDate: 'Ngày TMTK',
       tmtkExpiryDate: 'Ngày hết hạn TMTK', estimateDate: 'Ngày Dự toán',
       decisionNumber: 'Số Quyết định', decisionDate: 'Ngày Quyết định',
-      invitationNumber: 'Số Thư mời', invitationDate: 'Ngày Thư mời',
-      openingDate: 'Ngày mở', supplierDecisionNumber: 'Số QĐ LC NCC',
-      supplierDecisionDate: 'Ngày QĐ LC NCC', contractDate: 'Ngày Hợp đồng',
-      contractNumber: 'Số Hợp đồng'
+      invitationNumber: 'Danh sách Số Thư mời', supplierDecisionNumber: 'Danh sách Số QĐ LC NCC',
+      contractNumber: 'Danh sách Số Hợp đồng'
     };
 
     if (normalizedOrderData.id) {
@@ -1995,6 +2109,10 @@ export default function App() {
             changes.push(`${fieldLabels[key]}: "${existing[key] || 'Trống'}" → "${normalizedOrderData[key] || 'Trống'}"`);
           }
         });
+        const oldRoundsCount = getNormalizedOrderRounds(existing).length;
+        if (oldRoundsCount !== cleanedRounds.length) {
+          changes.push(`Số đợt chào giá: ${oldRoundsCount} đợt → ${cleanedRounds.length} đợt`);
+        }
         const newHistoryEntry = {
           id: 'hist-' + Date.now(),
           timestamp: nowStr,
@@ -2025,7 +2143,7 @@ export default function App() {
           userId: currentUser.id,
           userName: currentUser.fullName,
           action: 'Tạo mới đơn hàng',
-          details: `Khởi tạo đơn hàng số ${normalizedOrderData.orderNumber || '(Chưa nhập số)'}`
+          details: `Khởi tạo đơn hàng số ${normalizedOrderData.orderNumber || '(Chưa nhập số)'} (${cleanedRounds.length} đợt chào giá)`
         }]
       };
       setOrders(prev => [newOrder, ...prev]);
@@ -2047,27 +2165,36 @@ export default function App() {
     });
   };
 
-  // Liên thông: Tạo Hợp đồng trực tiếp từ Đơn hàng đã ký kết
-  const handleCreateContractFromOrder = (order) => {
+  // Liên thông: Tạo Hợp đồng trực tiếp từ Đơn hàng (hỗ trợ chọn từng hợp đồng con của từng đợt)
+  const handleCreateContractFromOrder = (order, specificContractItem = null, roundInfo = null) => {
+    const targetCode = specificContractItem?.contractNumber
+      ? formatContractCode(specificContractItem.contractNumber)
+      : (order.contractNumber ? formatContractCode(order.contractNumber.split(',')[0]) : '');
+
     const existingLinked = contracts.find(
-      c => c.orderId === order.id || (order.contractNumber && formatContractCode(c.code) === formatContractCode(order.contractNumber))
+      c =>
+        (targetCode && formatContractCode(c.code) === targetCode) ||
+        (!specificContractItem && c.orderId === order.id)
     );
     if (existingLinked) {
       setActiveContractId(existingLinked.id);
       setView('detail');
-      showToast(`Đơn hàng này đã liên kết với hợp đồng ${formatContractCode(existingLinked.code)}!`, 'info');
+      showToast(`Hợp đồng ${formatContractCode(existingLinked.code)} đã tồn tại trên hệ thống!`, 'info');
       return;
     }
+
+    const roundLabel = roundInfo?.roundName ? ` - ${roundInfo.roundName}` : '';
+    const itemDesc = roundInfo?.itemsNote ? ` (${roundInfo.itemsNote})` : '';
 
     setPartnerDropdownOpen(false);
     setContractModal({
       open: true,
       data: {
-        code: order.contractNumber || '',
-        name: `Mua sắm vật tư theo đơn hàng ${order.orderNumber || ''}`.trim(),
-        partner: '',
-        signedAt: order.contractDate || getToday(),
-        expiresAt: order.deliveryDate || order.contractDate || getToday(),
+        code: targetCode,
+        name: `Mua sắm vật tư theo đơn hàng ${order.orderNumber || ''}${roundLabel}`.trim(),
+        partner: specificContractItem?.partner || '',
+        signedAt: specificContractItem?.contractDate || order.contractDate || getToday(),
+        expiresAt: order.deliveryDate || specificContractItem?.contractDate || order.contractDate || getToday(),
         totalValue: '',
         vatRate: '8',
         vatAmount: '',
@@ -2075,7 +2202,7 @@ export default function App() {
         vat10Amount: '',
         assignedTo: currentUser?.id || '',
         manager: currentUser?.fullName || '',
-        note: `Tạo liên thông từ Đơn hàng số ${order.orderNumber || '---'}${order.cvNumber ? ` (CV: ${order.cvNumber})` : ''}`,
+        note: `Tạo liên thông từ Đơn hàng số ${order.orderNumber || '---'}${roundLabel}${itemDesc}${order.cvNumber ? ` • CV: ${order.cvNumber}` : ''}`,
         fileName: '',
         driveUrl: '',
         orderId: order.id,
@@ -2085,25 +2212,49 @@ export default function App() {
   };
 
   const openOrderFormModal = (orderData = null) => {
-    const initialData = orderData || {
-      cvNumber: '',
-      cvDate: '',
-      deliveryDate: '',
-      orderNumber: '',
-      orderDate: getToday(),
-      tmtkDate: '',
-      tmtkExpiryDate: '',
-      estimateDate: '',
-      decisionNumber: '',
-      decisionDate: '',
-      invitationNumber: '',
-      invitationDate: '',
-      openingDate: '',
-      supplierDecisionNumber: '',
-      supplierDecisionDate: '',
-      contractDate: '',
-      contractNumber: ''
-    };
+    const existingRounds = orderData ? getNormalizedOrderRounds(orderData) : [];
+    const initialData = orderData
+      ? {
+          ...orderData,
+          rounds: existingRounds.length > 0
+            ? existingRounds
+            : [{
+                id: 'round-1',
+                roundName: 'Đợt 1 (Lần 1)',
+                itemsNote: '',
+                invitationNumber: '',
+                invitationDate: '',
+                openingDate: '',
+                supplierDecisionNumber: '',
+                supplierDecisionDate: '',
+                contracts: []
+              }]
+        }
+      : {
+          cvNumber: '',
+          cvDate: '',
+          deliveryDate: '',
+          orderNumber: '',
+          orderDate: getToday(),
+          tmtkDate: '',
+          tmtkExpiryDate: '',
+          estimateDate: '',
+          decisionNumber: '',
+          decisionDate: '',
+          rounds: [
+            {
+              id: 'round-1',
+              roundName: 'Đợt 1 (Lần 1)',
+              itemsNote: '',
+              invitationNumber: '',
+              invitationDate: '',
+              openingDate: '',
+              supplierDecisionNumber: '',
+              supplierDecisionDate: '',
+              contracts: []
+            }
+          ]
+        };
     setOrderModal({
       open: true,
       data: { ...initialData },
@@ -2116,6 +2267,81 @@ export default function App() {
       const nextData = { ...prev.data, [field]: value };
       const nextErrors = validateOrderData(nextData, orders);
       return { ...prev, data: nextData, errors: nextErrors };
+    });
+  };
+
+  const updateOrderRoundField = (roundIndex, field, value) => {
+    setOrderModal(prev => {
+      const rounds = [...(prev.data.rounds || [])];
+      rounds[roundIndex] = { ...rounds[roundIndex], [field]: value };
+      const nextData = { ...prev.data, rounds };
+      const nextErrors = validateOrderData(nextData, orders);
+      return { ...prev, data: nextData, errors: nextErrors };
+    });
+  };
+
+  const addOrderRound = () => {
+    setOrderModal(prev => {
+      const rounds = [...(prev.data.rounds || [])];
+      const nextNum = rounds.length + 1;
+      rounds.push({
+        id: 'round-' + Date.now(),
+        roundName: `Đợt ${nextNum} (Chào lại lần ${nextNum})`,
+        itemsNote: '',
+        invitationNumber: '',
+        invitationDate: '',
+        openingDate: '',
+        supplierDecisionNumber: '',
+        supplierDecisionDate: '',
+        contracts: []
+      });
+      const nextData = { ...prev.data, rounds };
+      return { ...prev, data: nextData, errors: validateOrderData(nextData, orders) };
+    });
+  };
+
+  const removeOrderRound = (roundIndex) => {
+    setOrderModal(prev => {
+      const rounds = (prev.data.rounds || []).filter((_, i) => i !== roundIndex);
+      const nextData = { ...prev.data, rounds };
+      return { ...prev, data: nextData, errors: validateOrderData(nextData, orders) };
+    });
+  };
+
+  const addContractToOrderRound = (roundIndex) => {
+    setOrderModal(prev => {
+      const rounds = [...(prev.data.rounds || [])];
+      const curContracts = [...(rounds[roundIndex].contracts || [])];
+      curContracts.push({
+        id: 'rc-' + Date.now() + '-' + curContracts.length,
+        partner: '',
+        contractNumber: '',
+        contractDate: getToday()
+      });
+      rounds[roundIndex] = { ...rounds[roundIndex], contracts: curContracts };
+      const nextData = { ...prev.data, rounds };
+      return { ...prev, data: nextData, errors: validateOrderData(nextData, orders) };
+    });
+  };
+
+  const updateContractInOrderRound = (roundIndex, contractIndex, field, value) => {
+    setOrderModal(prev => {
+      const rounds = [...(prev.data.rounds || [])];
+      const curContracts = [...(rounds[roundIndex].contracts || [])];
+      curContracts[contractIndex] = { ...curContracts[contractIndex], [field]: value };
+      rounds[roundIndex] = { ...rounds[roundIndex], contracts: curContracts };
+      const nextData = { ...prev.data, rounds };
+      return { ...prev, data: nextData, errors: validateOrderData(nextData, orders) };
+    });
+  };
+
+  const removeContractFromOrderRound = (roundIndex, contractIndex) => {
+    setOrderModal(prev => {
+      const rounds = [...(prev.data.rounds || [])];
+      const curContracts = (rounds[roundIndex].contracts || []).filter((_, i) => i !== contractIndex);
+      rounds[roundIndex] = { ...rounds[roundIndex], contracts: curContracts };
+      const nextData = { ...prev.data, rounds };
+      return { ...prev, data: nextData, errors: validateOrderData(nextData, orders) };
     });
   };
 
@@ -3613,6 +3839,9 @@ export default function App() {
                       {filteredOrders.map((order, idx) => {
                         const stage = calculateOrderStage(order);
                         const progressPct = Math.round((stage.step / 7) * 100);
+                        const orderRounds = getNormalizedOrderRounds(order);
+                        const invList = orderRounds.map(r => r.invitationNumber).filter(Boolean).join(', ') || order.invitationNumber || '---';
+                        const hdList = orderRounds.flatMap(r => r.contracts || []).map(c => c.contractNumber).filter(Boolean).join(', ');
                         return (
                           <tr
                             key={order.id}
@@ -3621,13 +3850,23 @@ export default function App() {
                           >
                             <td className="px-3 py-2.5 text-slate-500">{idx + 1}</td>
                             <td className="px-3 py-2.5 font-mono font-bold text-blue-600 truncate" title={order.orderNumber}>
-                              {order.orderNumber || '---'}
+                              <div>{order.orderNumber || '---'}</div>
+                              {orderRounds.length > 1 && (
+                                <span className="inline-block mt-0.5 px-1.5 py-0.2 rounded bg-amber-50 text-amber-700 border border-amber-200 text-[9px] font-sans font-bold">
+                                  {orderRounds.length} đợt chào giá
+                                </span>
+                              )}
                             </td>
                             <td className="px-3 py-2.5 text-slate-700">{formatDate(order.orderDate)}</td>
                             <td className="px-3 py-2.5 pr-3 truncate">
                               <div className="text-[11px] text-slate-600 truncate">
-                                CV: <span className="font-mono font-semibold text-slate-800">{order.cvNumber || '---'}</span> • QĐ: <span className="font-mono font-semibold text-slate-800">{order.decisionNumber || '---'}</span> • Thư mời: <span className="font-mono font-semibold text-slate-800">{order.invitationNumber || '---'}</span>
+                                CV: <span className="font-mono font-semibold text-slate-800">{order.cvNumber || '---'}</span> • QĐ: <span className="font-mono font-semibold text-slate-800">{order.decisionNumber || '---'}</span> • Thư mời: <span className="font-mono font-semibold text-slate-800">{invList}</span>
                               </div>
+                              {hdList && (
+                                <div className="text-[10px] text-purple-700 font-mono font-semibold truncate mt-0.5">
+                                  HĐ đã ký: {hdList}
+                                </div>
+                              )}
                               <div className="flex items-center gap-2 mt-1.5">
                                 <div className="flex-1 bg-slate-200 rounded-full h-1.5 overflow-hidden">
                                   <div className="h-full bg-emerald-500 rounded-full transition-all" style={{ width: `${progressPct}%` }} />
@@ -3684,14 +3923,12 @@ export default function App() {
           {/* VIEW: ORDER DETAIL */}
           {view === 'order_detail' && activeOrder && (() => {
             const stage = calculateOrderStage(activeOrder);
-            const milestones = [
+            const orderRounds = getNormalizedOrderRounds(activeOrder);
+            const baseMilestones = [
               { title: '1. Công văn & Đơn hàng', done: !!(activeOrder.cvDate || activeOrder.orderDate), items: [`Số CV: ${activeOrder.cvNumber || '---'} (${formatDate(activeOrder.cvDate)})`, `Số ĐH: ${activeOrder.orderNumber || '---'} (${formatDate(activeOrder.orderDate)})`, `Ngày hết hạn giao hàng: ${formatDate(activeOrder.deliveryDate)}`] },
               { title: '2. Thư mời tham khảo (TMTK)', done: !!(activeOrder.tmtkDate || activeOrder.tmtkExpiryDate), items: [`Ngày TMTK: ${formatDate(activeOrder.tmtkDate)}`, `Hết hạn TMTK: ${formatDate(activeOrder.tmtkExpiryDate)}`] },
               { title: '3. Dự toán', done: !!activeOrder.estimateDate, items: [`Ngày Dự toán: ${formatDate(activeOrder.estimateDate)}`] },
-              { title: '4. Quyết định phê duyệt', done: !!(activeOrder.decisionNumber || activeOrder.decisionDate), items: [`Số QĐ: ${activeOrder.decisionNumber || '---'}`, `Ngày QĐ: ${formatDate(activeOrder.decisionDate)}`] },
-              { title: '5. Thư mời & Mở thầu', done: !!(activeOrder.invitationNumber || activeOrder.invitationDate || activeOrder.openingDate), items: [`Số Thư mời: ${activeOrder.invitationNumber || '---'} (${formatDate(activeOrder.invitationDate)})`, `Ngày mở: ${formatDate(activeOrder.openingDate)}`] },
-              { title: '6. QĐ Lựa chọn Nhà cung cấp', done: !!(activeOrder.supplierDecisionNumber || activeOrder.supplierDecisionDate), items: [`Số QĐ LC NCC: ${activeOrder.supplierDecisionNumber || '---'}`, `Ngày QĐ LC NCC: ${formatDate(activeOrder.supplierDecisionDate)}`] },
-              { title: '7. Ký kết Hợp đồng', done: !!(activeOrder.contractNumber || activeOrder.contractDate), items: [`Số Hợp đồng: ${activeOrder.contractNumber ? formatContractCode(activeOrder.contractNumber) : '---'}`, `Ngày Hợp đồng: ${formatDate(activeOrder.contractDate)}`] },
+              { title: '4. Quyết định phê duyệt', done: !!(activeOrder.decisionNumber || activeOrder.decisionDate), items: [`Số QĐ: ${activeOrder.decisionNumber || '---'}`, `Ngày QĐ: ${formatDate(activeOrder.decisionDate)}`] }
             ];
 
             return (
@@ -3705,20 +3942,13 @@ export default function App() {
                   </button>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      onClick={() => handleCreateContractFromOrder(activeOrder)}
-                      className="flex items-center gap-1.5 text-xs font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 px-3 py-1.5 rounded-xl"
-                      title="Khởi tạo nhanh Hợp đồng từ dữ liệu Đơn hàng này"
-                    >
-                      <FileText size={14} /> Tạo Hợp đồng từ Đơn hàng này
-                    </button>
                     {canEditOrder(activeOrder) && (
                       <>
                         <button
                           onClick={() => openOrderFormModal(activeOrder)}
                           className="flex items-center gap-1.5 text-xs font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-3 py-1.5 rounded-xl"
                         >
-                          <Edit size={14} /> Chỉnh sửa / Cập nhật tiến độ
+                          <Edit size={14} /> Chỉnh sửa / Thêm đợt chào giá
                         </button>
                         <button
                           onClick={() => handleDeleteOrder(activeOrder.id)}
@@ -3731,10 +3961,10 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 shadow-2xs">
+                <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-2xs">
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
                     <div>
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex flex-wrap items-center gap-2.5">
                         <span className="font-mono text-sm font-bold bg-blue-50 text-blue-700 border border-blue-200 px-2.5 py-0.5 rounded-lg">
                           ĐH: {activeOrder.orderNumber || 'Chưa có số'}
                         </span>
@@ -3749,12 +3979,13 @@ export default function App() {
                     </div>
                   </div>
 
+                  {/* Giai đoạn chung 1 -> 4 */}
                   <div>
                     <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-3 flex items-center gap-1.5">
-                      <Calendar size={14} className="text-blue-600" /> Tiến độ 7 mốc thời gian thực hiện
+                      <Calendar size={14} className="text-blue-600" /> Giai đoạn chuẩn bị chung (Mốc 1 → 4)
                     </h3>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                      {milestones.map((m, i) => (
+                      {baseMilestones.map((m, i) => (
                         <div key={i} className={`p-3 rounded-xl border ${m.done ? 'bg-emerald-50/70 border-emerald-200' : 'bg-slate-50 border-slate-200'}`}>
                           <div className="flex items-center justify-between mb-1.5">
                             <span className={`text-xs font-bold ${m.done ? 'text-emerald-700' : 'text-slate-500'}`}>{m.title}</span>
@@ -3766,6 +3997,122 @@ export default function App() {
                         </div>
                       ))}
                     </div>
+                  </div>
+
+                  {/* Giai đoạn tách đợt chào giá & nhiều hợp đồng trúng thầu (Mốc 5 -> 7) */}
+                  <div className="pt-2 border-t border-slate-200">
+                    <div className="flex items-center justify-between mb-3">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                        <FileText size={14} className="text-purple-600" /> Các đợt Chào giá, Lựa chọn NCC &amp; Hợp đồng ({orderRounds.length} đợt)
+                      </h3>
+                      {canEditOrder(activeOrder) && (
+                        <button
+                          onClick={() => openOrderFormModal(activeOrder)}
+                          className="text-xs font-semibold text-blue-700 hover:underline"
+                        >
+                          + Thêm đợt chào lại / bổ sung HĐ
+                        </button>
+                      )}
+                    </div>
+
+                    {orderRounds.length === 0 ? (
+                      <div className="text-xs text-slate-400 py-4 text-center bg-slate-50 rounded-xl border border-slate-200">
+                        Chưa phát hành thư mời chào giá cho đơn hàng này.
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {orderRounds.map((round, rIdx) => {
+                          const rContracts = round.contracts || [];
+                          return (
+                            <div key={round.id || rIdx} className="p-4 rounded-2xl border border-blue-200 bg-blue-50/30 space-y-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-blue-200/70 pb-2">
+                                <div>
+                                  <span className="text-xs font-extrabold text-blue-900">{round.roundName || `Đợt ${rIdx + 1}`}</span>
+                                  {round.itemsNote && (
+                                    <span className="ml-2 text-[11px] text-slate-600 italic">({round.itemsNote})</span>
+                                  )}
+                                </div>
+                                <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-white border border-blue-200 text-blue-700">
+                                  {rContracts.length > 0 ? `Đã ký ${rContracts.length} Hợp đồng` : 'Đang xử lý chào giá'}
+                                </span>
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                                <div className="bg-white p-2.5 rounded-xl border border-slate-200">
+                                  <span className="text-[10px] text-slate-500 block font-semibold">5. Thư mời chào giá</span>
+                                  <span className="font-mono font-bold text-slate-800">{round.invitationNumber || '---'}</span>
+                                  <span className="text-[11px] text-slate-500 block">Ngày TM: {formatDate(round.invitationDate)}</span>
+                                </div>
+                                <div className="bg-white p-2.5 rounded-xl border border-slate-200">
+                                  <span className="text-[10px] text-slate-500 block font-semibold">Mở thầu / Chào giá</span>
+                                  <span className="font-bold text-slate-800">{formatDate(round.openingDate)}</span>
+                                </div>
+                                <div className="bg-white p-2.5 rounded-xl border border-slate-200">
+                                  <span className="text-[10px] text-slate-500 block font-semibold">6. QĐ Lựa chọn NCC</span>
+                                  <span className="font-mono font-bold text-emerald-700">{round.supplierDecisionNumber || '---'}</span>
+                                  <span className="text-[11px] text-slate-500 block">Ngày QĐ: {formatDate(round.supplierDecisionDate)}</span>
+                                </div>
+                              </div>
+
+                              {/* Danh sách các Hợp đồng của đợt này */}
+                              <div className="space-y-1.5">
+                                <div className="text-[11px] font-bold text-slate-700">
+                                  7. Danh sách Hợp đồng trúng thầu của {round.roundName || `Đợt ${rIdx + 1}`} ({rContracts.length} HĐ):
+                                </div>
+                                {rContracts.length === 0 ? (
+                                  <div className="text-[11px] text-slate-500 italic bg-white/80 px-3 py-2 rounded-xl border border-slate-200">
+                                    Chưa có hợp đồng nào được ghi nhận ở đợt này.
+                                  </div>
+                                ) : (
+                                  <div className="space-y-1.5">
+                                    {rContracts.map((rc, cIdx) => {
+                                      const formattedHd = rc.contractNumber ? formatContractCode(rc.contractNumber) : 'Chưa nhập số HĐ';
+                                      const matchedSysContract = contracts.find(
+                                        c => rc.contractNumber && formatContractCode(c.code) === formattedHd
+                                      );
+                                      return (
+                                        <div key={rc.id || cIdx} className="bg-white p-2.5 rounded-xl border border-purple-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                                          <div className="min-w-0 flex-1">
+                                            <div className="flex flex-wrap items-center gap-2">
+                                              <span className="font-mono font-bold text-purple-700">{formattedHd}</span>
+                                              <span className="text-[11px] text-slate-500">• Ngày ký: <strong>{formatDate(rc.contractDate)}</strong></span>
+                                            </div>
+                                            {rc.partner && (
+                                              <div className="text-[11px] text-slate-700 mt-0.5 truncate">
+                                                NCC trúng thầu: <strong>{rc.partner}</strong>
+                                              </div>
+                                            )}
+                                          </div>
+                                          <div>
+                                            {matchedSysContract ? (
+                                              <button
+                                                type="button"
+                                                onClick={() => { setActiveContractId(matchedSysContract.id); setView('detail'); }}
+                                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-bold"
+                                              >
+                                                <Eye size={12} /> Mở Hợp đồng
+                                              </button>
+                                            ) : (
+                                              <button
+                                                type="button"
+                                                onClick={() => handleCreateContractFromOrder(activeOrder, rc, round)}
+                                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-[11px] font-bold"
+                                              >
+                                                <Plus size={12} /> Tạo Hợp đồng này
+                                              </button>
+                                            )}
+                                          </div>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -5723,29 +6070,33 @@ export default function App() {
                 </div>
               </div>
               <div>
-                <label className="block text-slate-700 font-semibold mb-1">Họ và tên *</label>
+                <label className="block text-slate-700 font-semibold mb-1">Họ và tên hiển thị *</label>
                 <input
                   required
                   type="text"
-                  placeholder="VD: Trần Thị B (Phòng Vật tư)"
+                  placeholder="VD: Trần Thị B"
                   value={userModal.data.fullName}
                   onChange={e => setUserModal({ ...userModal, data: { ...userModal.data, fullName: e.target.value } })}
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
                 />
               </div>
               <div>
-                <label className="block text-slate-700 font-semibold mb-1">Vai trò phân quyền</label>
+                <label className="block text-slate-700 font-semibold mb-1">Phân quyền</label>
                 <select
                   value={userModal.data.role}
                   onChange={e => setUserModal({ ...userModal, data: { ...userModal.data, role: e.target.value } })}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900"
                 >
-                  <option value="STAFF">Nhân viên (Chỉ sửa HĐ được giao / tự tạo)</option>
-                  <option value="ADMIN">Quản trị viên (Toàn quyền)</option>
+                  <option value="STAFF">Nhân viên (Chỉ xem HĐ mình tạo/giao)</option>
+                  <option value="ADMIN">Quản trị viên (Toàn quyền hệ thống)</option>
                 </select>
               </div>
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
-                <button type="button" onClick={() => setUserModal({ open: false, data: null })} className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-medium">
+                <button
+                  type="button"
+                  onClick={() => { setUserModal({ open: false, data: null }); setModalShowPassword(false); }}
+                  className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-medium"
+                >
                   Hủy
                 </button>
                 <button type="submit" className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold">
@@ -5759,16 +6110,15 @@ export default function App() {
 
       {/* MODAL ĐỔI MẬT KHẨU */}
       {passwordModal.open && passwordModal.targetUser && (() => {
-        const isSelfChange = passwordModal.targetUser.id === currentUser?.id;
-        const isAdminResettingOther = currentUser?.role === 'ADMIN' && !isSelfChange;
-
+        const isSelf = passwordModal.targetUser.id === currentUser?.id;
+        const isAdminReset = currentUser?.role === 'ADMIN' && !isSelf;
         return (
           <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
             <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl">
               <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
                 <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
-                  <KeyRound size={15} className="text-amber-500" />
-                  <span>{isAdminResettingOther ? 'Đổi mật khẩu nhân viên' : 'Đổi mật khẩu cá nhân'}</span>
+                  <KeyRound size={15} className="text-amber-600" />
+                  <span>{isAdminReset ? 'Cấp lại mật khẩu nhân viên' : 'Đổi mật khẩu cá nhân'}</span>
                 </h3>
                 <button
                   onClick={() => setPasswordModal({ open: false, targetUser: null, oldPassword: '', newPassword: '', confirmPassword: '' })}
@@ -5778,11 +6128,11 @@ export default function App() {
                 </button>
               </div>
               <form onSubmit={handleChangePassword} className="p-5 space-y-3 text-xs">
-                <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-700">
-                  Tài khoản: <strong className="text-blue-700 font-mono">{passwordModal.targetUser.username}</strong> ({passwordModal.targetUser.fullName})
+                <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-600">
+                  Tài khoản: <strong className="text-blue-600 font-mono">{passwordModal.targetUser.username}</strong> ({passwordModal.targetUser.fullName})
                 </div>
 
-                {!isAdminResettingOther && (
+                {!isAdminReset && (
                   <div>
                     <label className="block text-slate-700 font-semibold mb-1">Mật khẩu hiện tại *</label>
                     <input
@@ -5791,7 +6141,7 @@ export default function App() {
                       placeholder="Nhập mật khẩu hiện tại"
                       value={passwordModal.oldPassword}
                       onChange={e => setPasswordModal({ ...passwordModal, oldPassword: e.target.value })}
-                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:bg-white focus:border-amber-500 focus:outline-none"
+                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
                     />
                   </div>
                 )}
@@ -5800,11 +6150,11 @@ export default function App() {
                   <label className="block text-slate-700 font-semibold mb-1">Mật khẩu mới *</label>
                   <input
                     required
-                    type="password"
+                    type="text"
                     placeholder="Nhập mật khẩu mới (tối thiểu 3 ký tự)"
                     value={passwordModal.newPassword}
                     onChange={e => setPasswordModal({ ...passwordModal, newPassword: e.target.value })}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:bg-white focus:border-amber-500 focus:outline-none"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
                   />
                 </div>
 
@@ -5812,11 +6162,11 @@ export default function App() {
                   <label className="block text-slate-700 font-semibold mb-1">Xác nhận mật khẩu mới *</label>
                   <input
                     required
-                    type="password"
+                    type="text"
                     placeholder="Nhập lại mật khẩu mới"
                     value={passwordModal.confirmPassword}
                     onChange={e => setPasswordModal({ ...passwordModal, confirmPassword: e.target.value })}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:bg-white focus:border-amber-500 focus:outline-none"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
                   />
                 </div>
 
@@ -5829,7 +6179,7 @@ export default function App() {
                     Hủy
                   </button>
                   <button type="submit" className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold">
-                    Xác nhận đổi mật khẩu
+                    Cập nhật mật khẩu
                   </button>
                 </div>
               </form>
@@ -5838,10 +6188,10 @@ export default function App() {
         );
       })()}
 
-      {/* MODAL ĐƠN HÀNG */}
+      {/* MODAL ĐƠN HÀNG (HỖ TRỢ NHIỀU ĐỢT CHÀO GIÁ & NHIỀU HỢP ĐỒNG) */}
       {orderModal.open && orderModal.data && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-3xl overflow-hidden shadow-2xl">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-4xl overflow-hidden shadow-2xl">
             <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
               <h3 className="text-sm font-bold text-slate-800">
                 {orderModal.data?.id ? 'Chỉnh sửa & Cập nhật Tiến độ Đơn hàng' : 'Thêm Đơn hàng Mới'}
@@ -5855,201 +6205,324 @@ export default function App() {
                 e.preventDefault();
                 handleSaveOrder(orderModal.data);
               }}
-              className="p-5 space-y-4 text-xs max-h-[85vh] overflow-y-auto"
+              className="p-5 space-y-4 text-xs max-h-[86vh] overflow-y-auto"
             >
-              {/* Nhóm 1: Công văn & Đơn hàng */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">1. Số CV</label>
-                  <input
-                    type="text"
-                    placeholder="Nhập số CV (có thể nhập nhiều số)"
-                    value={orderModal.data.cvNumber}
-                    onChange={e => updateOrderField('cvNumber', e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
-                  />
+              {/* PHẦN I: THÔNG TIN CHUNG CỦA ĐƠN HÀNG (MỐC 1 -> 4) */}
+              <div className="p-3.5 rounded-2xl bg-slate-50/80 border border-slate-200 space-y-3">
+                <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-700">
+                  I. Thông tin chung của Đơn hàng (Dùng chung cho tất cả các đợt chào giá)
                 </div>
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">2. Ngày CV (có thể gõ nhiều ngày)</label>
-                  <input
-                    type="text"
-                    placeholder="VD: 10/11/2026, 15/11/2026"
-                    value={orderModal.data.cvDate}
-                    onChange={e => updateOrderField('cvDate', e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
-                  />
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-slate-700 font-semibold mb-1">1. Số CV</label>
+                    <input
+                      type="text"
+                      placeholder="Nhập số CV (có thể nhập nhiều số)"
+                      value={orderModal.data.cvNumber}
+                      onChange={e => updateOrderField('cvNumber', e.target.value)}
+                      className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:border-blue-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-700 font-semibold mb-1">2. Ngày CV (có thể gõ nhiều ngày)</label>
+                    <input
+                      type="text"
+                      placeholder="VD: 10/11/2026, 15/11/2026"
+                      value={orderModal.data.cvDate}
+                      onChange={e => updateOrderField('cvDate', e.target.value)}
+                      className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:border-blue-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-700 font-semibold mb-1">3. Ngày hết hạn giao hàng</label>
+                    <input
+                      type="date"
+                      value={orderModal.data.deliveryDate}
+                      onChange={e => updateOrderField('deliveryDate', e.target.value)}
+                      className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:border-blue-500 focus:outline-none"
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">3. Ngày hết hạn giao hàng</label>
-                  <input
-                    type="date"
-                    value={orderModal.data.deliveryDate}
-                    onChange={e => updateOrderField('deliveryDate', e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
-                  />
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-slate-700 font-semibold mb-1">4. Số đơn hàng *</label>
+                    <input
+                      required
+                      type="text"
+                      placeholder="VD: ĐH-2026-001"
+                      value={orderModal.data.orderNumber}
+                      onChange={e => updateOrderField('orderNumber', e.target.value)}
+                      className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:border-blue-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-700 font-semibold mb-1">5. Ngày đơn hàng *</label>
+                    <input
+                      required
+                      type="date"
+                      value={orderModal.data.orderDate}
+                      onChange={e => updateOrderField('orderDate', e.target.value)}
+                      className={`w-full bg-white border rounded-xl px-3 py-2 text-slate-900 focus:outline-none ${orderModal.errors.orderDate ? 'border-red-500' : 'border-slate-300 focus:border-blue-500'}`}
+                    />
+                    {orderModal.errors.orderDate && <p className="text-[11px] text-red-600 mt-1">{orderModal.errors.orderDate}</p>}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-slate-700 font-semibold mb-1">6a. Ngày TMTK</label>
+                    <input
+                      type="date"
+                      value={orderModal.data.tmtkDate}
+                      onChange={e => updateOrderField('tmtkDate', e.target.value)}
+                      className={`w-full bg-white border rounded-xl px-3 py-2 text-slate-900 focus:outline-none ${orderModal.errors.tmtkDate ? 'border-red-500' : 'border-slate-300 focus:border-blue-500'}`}
+                    />
+                    {orderModal.errors.tmtkDate && <p className="text-[11px] text-red-600 mt-1">{orderModal.errors.tmtkDate}</p>}
+                  </div>
+                  <div>
+                    <label className="block text-slate-700 font-semibold mb-1">6b. Ngày hết hạn TMTK</label>
+                    <input
+                      type="date"
+                      value={orderModal.data.tmtkExpiryDate}
+                      onChange={e => updateOrderField('tmtkExpiryDate', e.target.value)}
+                      className={`w-full bg-white border rounded-xl px-3 py-2 text-slate-900 focus:outline-none ${orderModal.errors.tmtkExpiryDate ? 'border-red-500' : 'border-slate-300 focus:border-blue-500'}`}
+                    />
+                    {orderModal.errors.tmtkExpiryDate && <p className="text-[11px] text-red-600 mt-1">{orderModal.errors.tmtkExpiryDate}</p>}
+                  </div>
+                  <div>
+                    <label className="block text-slate-700 font-semibold mb-1">7. Ngày Dự toán</label>
+                    <input
+                      type="date"
+                      value={orderModal.data.estimateDate}
+                      onChange={e => updateOrderField('estimateDate', e.target.value)}
+                      className={`w-full bg-white border rounded-xl px-3 py-2 text-slate-900 focus:outline-none ${orderModal.errors.estimateDate ? 'border-red-500' : 'border-slate-300 focus:border-blue-500'}`}
+                    />
+                    {orderModal.errors.estimateDate && <p className="text-[11px] text-red-600 mt-1">{orderModal.errors.estimateDate}</p>}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-slate-700 font-semibold mb-1">8a. Số Quyết định phê duyệt</label>
+                    <input
+                      type="text"
+                      placeholder="Nhập số Quyết định"
+                      value={orderModal.data.decisionNumber}
+                      onChange={e => updateOrderField('decisionNumber', e.target.value)}
+                      className={`w-full bg-white border rounded-xl px-3 py-2 text-slate-900 font-mono focus:outline-none ${orderModal.errors.decisionNumber ? 'border-red-500' : 'border-slate-300 focus:border-blue-500'}`}
+                    />
+                    {orderModal.errors.decisionNumber && <p className="text-[11px] text-red-600 mt-1">{orderModal.errors.decisionNumber}</p>}
+                  </div>
+                  <div>
+                    <label className="block text-slate-700 font-semibold mb-1">8b. Ngày Quyết định</label>
+                    <input
+                      type="date"
+                      value={orderModal.data.decisionDate}
+                      onChange={e => updateOrderField('decisionDate', e.target.value)}
+                      className={`w-full bg-white border rounded-xl px-3 py-2 text-slate-900 focus:outline-none ${orderModal.errors.decisionDate ? 'border-red-500' : 'border-slate-300 focus:border-blue-500'}`}
+                    />
+                    {orderModal.errors.decisionDate && <p className="text-[11px] text-red-600 mt-1">{orderModal.errors.decisionDate}</p>}
+                  </div>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">4. Số đơn hàng *</label>
-                  <input
-                    required
-                    type="text"
-                    placeholder="VD: ĐH-2026-001"
-                    value={orderModal.data.orderNumber}
-                    onChange={e => updateOrderField('orderNumber', e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
-                  />
+              {/* PHẦN II: CÁC ĐỢT CHÀO GIÁ & HỢP ĐỒNG TRÚNG THẦU */}
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-blue-900 block">
+                      II. Các đợt Thư mời chào giá &amp; Ký kết Hợp đồng ({(orderModal.data.rounds || []).length} đợt)
+                    </span>
+                    <span className="text-[11px] text-slate-500">
+                      Nếu đơn hàng phải chào lại lần 2 hoặc chia nhiều nhà cung cấp trúng thầu, hãy thêm đợt chào giá mới tại đây.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={addOrderRound}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold shadow-2xs"
+                  >
+                    <Plus size={14} /> Thêm đợt chào giá (Lần 2, 3...)
+                  </button>
                 </div>
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">5. Ngày đơn hàng *</label>
-                  <input
-                    required
-                    type="date"
-                    value={orderModal.data.orderDate}
-                    onChange={e => updateOrderField('orderDate', e.target.value)}
-                    className={`w-full bg-slate-50 border rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:outline-none ${orderModal.errors.orderDate ? 'border-red-500' : 'border-slate-300 focus:border-blue-500'}`}
-                  />
-                  {orderModal.errors.orderDate && <p className="text-[11px] text-red-600 mt-1">{orderModal.errors.orderDate}</p>}
-                </div>
-              </div>
 
-              {/* Nhóm 2: TMTK & Dự toán */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-200">
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">6a. Ngày TMTK (Thư mời tham khảo)</label>
-                  <input
-                    type="date"
-                    value={orderModal.data.tmtkDate}
-                    onChange={e => updateOrderField('tmtkDate', e.target.value)}
-                    className={`w-full bg-slate-50 border rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:outline-none ${orderModal.errors.tmtkDate ? 'border-red-500' : 'border-slate-300 focus:border-blue-500'}`}
-                  />
-                  {orderModal.errors.tmtkDate && <p className="text-[11px] text-red-600 mt-1">{orderModal.errors.tmtkDate}</p>}
-                </div>
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">6b. Ngày hết hạn TMTK</label>
-                  <input
-                    type="date"
-                    value={orderModal.data.tmtkExpiryDate}
-                    onChange={e => updateOrderField('tmtkExpiryDate', e.target.value)}
-                    className={`w-full bg-slate-50 border rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:outline-none ${orderModal.errors.tmtkExpiryDate ? 'border-red-500' : 'border-slate-300 focus:border-blue-500'}`}
-                  />
-                  {orderModal.errors.tmtkExpiryDate && <p className="text-[11px] text-red-600 mt-1">{orderModal.errors.tmtkExpiryDate}</p>}
-                </div>
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">7. Ngày Dự toán</label>
-                  <input
-                    type="date"
-                    value={orderModal.data.estimateDate}
-                    onChange={e => updateOrderField('estimateDate', e.target.value)}
-                    className={`w-full bg-slate-50 border rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:outline-none ${orderModal.errors.estimateDate ? 'border-red-500' : 'border-slate-300 focus:border-blue-500'}`}
-                  />
-                  {orderModal.errors.estimateDate && <p className="text-[11px] text-red-600 mt-1">{orderModal.errors.estimateDate}</p>}
-                </div>
-              </div>
+                {(orderModal.data.rounds || []).map((round, rIdx) => (
+                  <div key={round.id || rIdx} className="p-3.5 rounded-2xl border border-blue-200 bg-blue-50/40 space-y-3">
+                    <div className="flex items-center justify-between gap-2 border-b border-blue-200/80 pb-2">
+                      <span className="text-xs font-extrabold text-blue-800">
+                        Đợt chào giá #{rIdx + 1}
+                      </span>
+                      {(orderModal.data.rounds || []).length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => removeOrderRound(rIdx)}
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-600 hover:underline"
+                        >
+                          <Trash2 size={12} /> Xóa đợt này
+                        </button>
+                      )}
+                    </div>
 
-              {/* Nhóm 3: Quyết định & Thư mời */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200">
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">Số Quyết định (Không trùng lặp)</label>
-                  <input
-                    type="text"
-                    placeholder="Nhập số Quyết định"
-                    value={orderModal.data.decisionNumber}
-                    onChange={e => updateOrderField('decisionNumber', e.target.value)}
-                    className={`w-full bg-slate-50 border rounded-xl px-3 py-2 text-slate-900 font-mono focus:bg-white focus:outline-none ${orderModal.errors.decisionNumber ? 'border-red-500' : 'border-slate-300 focus:border-blue-500'}`}
-                  />
-                  {orderModal.errors.decisionNumber && <p className="text-[11px] text-red-600 mt-1">{orderModal.errors.decisionNumber}</p>}
-                </div>
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">8. Ngày Quyết định</label>
-                  <input
-                    type="date"
-                    value={orderModal.data.decisionDate}
-                    onChange={e => updateOrderField('decisionDate', e.target.value)}
-                    className={`w-full bg-slate-50 border rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:outline-none ${orderModal.errors.decisionDate ? 'border-red-500' : 'border-slate-300 focus:border-blue-500'}`}
-                  />
-                  {orderModal.errors.decisionDate && <p className="text-[11px] text-red-600 mt-1">{orderModal.errors.decisionDate}</p>}
-                </div>
-              </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-slate-700 font-semibold mb-1">Tên đợt chào giá</label>
+                        <input
+                          type="text"
+                          placeholder="VD: Đợt 1 (Lần 1) hoặc Đợt 2 (Chào lại mục còn thiếu)"
+                          value={round.roundName}
+                          onChange={e => updateOrderRoundField(rIdx, 'roundName', e.target.value)}
+                          className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-semibold focus:border-blue-500 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-700 font-semibold mb-1">Phạm vi mặt hàng của đợt này</label>
+                        <input
+                          type="text"
+                          placeholder="VD: 15/20 mục vật tư cơ khí, hoặc 5 mục chào lại lần 2..."
+                          value={round.itemsNote || ''}
+                          onChange={e => updateOrderRoundField(rIdx, 'itemsNote', e.target.value)}
+                          className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:border-blue-500 focus:outline-none"
+                        />
+                      </div>
+                    </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">9. Số Thư mời (Không trùng lặp)</label>
-                  <input
-                    type="text"
-                    placeholder="Nhập số Thư mời"
-                    value={orderModal.data.invitationNumber}
-                    onChange={e => updateOrderField('invitationNumber', e.target.value)}
-                    className={`w-full bg-slate-50 border rounded-xl px-3 py-2 text-slate-900 font-mono focus:bg-white focus:outline-none ${orderModal.errors.invitationNumber ? 'border-red-500' : 'border-slate-300 focus:border-blue-500'}`}
-                  />
-                  {orderModal.errors.invitationNumber && <p className="text-[11px] text-red-600 mt-1">{orderModal.errors.invitationNumber}</p>}
-                </div>
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">10. Ngày Thư mời</label>
-                  <input
-                    type="date"
-                    value={orderModal.data.invitationDate}
-                    onChange={e => updateOrderField('invitationDate', e.target.value)}
-                    className={`w-full bg-slate-50 border rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:outline-none ${orderModal.errors.invitationDate ? 'border-red-500' : 'border-slate-300 focus:border-blue-500'}`}
-                  />
-                  {orderModal.errors.invitationDate && <p className="text-[11px] text-red-600 mt-1">{orderModal.errors.invitationDate}</p>}
-                </div>
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">11. Ngày mở</label>
-                  <input
-                    type="date"
-                    value={orderModal.data.openingDate}
-                    onChange={e => updateOrderField('openingDate', e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
-                  />
-                </div>
-              </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-slate-700 font-semibold mb-1">Số Thư mời</label>
+                        <input
+                          type="text"
+                          placeholder="Nhập số Thư mời"
+                          value={round.invitationNumber}
+                          onChange={e => updateOrderRoundField(rIdx, 'invitationNumber', e.target.value)}
+                          className={`w-full bg-white border rounded-xl px-3 py-2 text-slate-900 font-mono focus:outline-none ${orderModal.errors[`round_${rIdx}_invitationNumber`] ? 'border-red-500' : 'border-slate-300 focus:border-blue-500'}`}
+                        />
+                        {orderModal.errors[`round_${rIdx}_invitationNumber`] && (
+                          <p className="text-[11px] text-red-600 mt-1">{orderModal.errors[`round_${rIdx}_invitationNumber`]}</p>
+                        )}
+                      </div>
+                      <div>
+                        <label className="block text-slate-700 font-semibold mb-1">Ngày Thư mời</label>
+                        <input
+                          type="date"
+                          value={round.invitationDate}
+                          onChange={e => updateOrderRoundField(rIdx, 'invitationDate', e.target.value)}
+                          className={`w-full bg-white border rounded-xl px-3 py-2 text-slate-900 focus:outline-none ${orderModal.errors[`round_${rIdx}_invitationDate`] ? 'border-red-500' : 'border-slate-300 focus:border-blue-500'}`}
+                        />
+                        {orderModal.errors[`round_${rIdx}_invitationDate`] && (
+                          <p className="text-[11px] text-red-600 mt-1">{orderModal.errors[`round_${rIdx}_invitationDate`]}</p>
+                        )}
+                      </div>
+                      <div>
+                        <label className="block text-slate-700 font-semibold mb-1">Ngày mở thầu / chào giá</label>
+                        <input
+                          type="date"
+                          value={round.openingDate}
+                          onChange={e => updateOrderRoundField(rIdx, 'openingDate', e.target.value)}
+                          className={`w-full bg-white border rounded-xl px-3 py-2 text-slate-900 focus:outline-none ${orderModal.errors[`round_${rIdx}_openingDate`] ? 'border-red-500' : 'border-slate-300 focus:border-blue-500'}`}
+                        />
+                        {orderModal.errors[`round_${rIdx}_openingDate`] && (
+                          <p className="text-[11px] text-red-600 mt-1">{orderModal.errors[`round_${rIdx}_openingDate`]}</p>
+                        )}
+                      </div>
+                    </div>
 
-              {/* Nhóm 4: QĐ LC NCC & Hợp đồng */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200">
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">12. Số QĐ LC NCC</label>
-                  <input
-                    type="text"
-                    placeholder="Số QĐ lựa chọn nhà cung cấp"
-                    value={orderModal.data.supplierDecisionNumber}
-                    onChange={e => updateOrderField('supplierDecisionNumber', e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">13. Ngày QĐ LC NCC</label>
-                  <input
-                    type="date"
-                    value={orderModal.data.supplierDecisionDate}
-                    onChange={e => updateOrderField('supplierDecisionDate', e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
-                  />
-                </div>
-              </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-slate-700 font-semibold mb-1">Số QĐ LC NCC</label>
+                        <input
+                          type="text"
+                          placeholder="Số QĐ lựa chọn nhà cung cấp"
+                          value={round.supplierDecisionNumber}
+                          onChange={e => updateOrderRoundField(rIdx, 'supplierDecisionNumber', e.target.value)}
+                          className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:border-blue-500 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-700 font-semibold mb-1">Ngày QĐ LC NCC</label>
+                        <input
+                          type="date"
+                          value={round.supplierDecisionDate}
+                          onChange={e => updateOrderRoundField(rIdx, 'supplierDecisionDate', e.target.value)}
+                          className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:border-blue-500 focus:outline-none"
+                        />
+                      </div>
+                    </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">14. Ngày Hợp đồng</label>
-                  <input
-                    type="date"
-                    value={orderModal.data.contractDate}
-                    onChange={e => updateOrderField('contractDate', e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">15. Số Hợp đồng</label>
-                  <input
-                    type="text"
-                    placeholder="VD: 125 (tự gắn /HĐ-TCS-KH)"
-                    value={orderModal.data.contractNumber}
-                    onChange={e => updateOrderField('contractNumber', e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
-                  />
-                </div>
+                    {/* Danh sách Hợp đồng trúng thầu của đợt này */}
+                    <div className="p-3 rounded-xl bg-white border border-purple-200 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold text-purple-800">
+                          Hợp đồng ký kết từ đợt này ({(round.contracts || []).length} HĐ)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => addContractToOrderRound(rIdx)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 text-[11px] font-bold"
+                        >
+                          <Plus size={12} /> Thêm Hợp đồng / NCC trúng thầu
+                        </button>
+                      </div>
+
+                      {(round.contracts || []).length === 0 ? (
+                        <div className="text-[11px] text-slate-400 italic">
+                          Chưa có hợp đồng nào. Bấm "+ Thêm Hợp đồng / NCC trúng thầu" khi đã có kết quả trúng thầu.
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          {(round.contracts || []).map((rc, cIdx) => (
+                            <div key={rc.id || cIdx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end p-2 rounded-xl bg-purple-50/40 border border-purple-100">
+                              <div className="sm:col-span-5">
+                                <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">Nhà cung cấp trúng thầu</label>
+                                <input
+                                  type="text"
+                                  list={`order-ncc-list-${rIdx}-${cIdx}`}
+                                  placeholder="Chọn hoặc gõ tên NCC..."
+                                  value={rc.partner || ''}
+                                  onChange={e => updateContractInOrderRound(rIdx, cIdx, 'partner', e.target.value)}
+                                  className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-900"
+                                />
+                                <datalist id={`order-ncc-list-${rIdx}-${cIdx}`}>
+                                  {existingPartners.map(p => <option key={p} value={p} />)}
+                                </datalist>
+                              </div>
+                              <div className="sm:col-span-3">
+                                <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">Số Hợp đồng</label>
+                                <input
+                                  type="text"
+                                  placeholder="VD: 125"
+                                  value={rc.contractNumber || ''}
+                                  onChange={e => updateContractInOrderRound(rIdx, cIdx, 'contractNumber', e.target.value)}
+                                  className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900"
+                                />
+                              </div>
+                              <div className="sm:col-span-3">
+                                <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">Ngày Hợp đồng</label>
+                                <input
+                                  type="date"
+                                  value={rc.contractDate || ''}
+                                  onChange={e => updateContractInOrderRound(rIdx, cIdx, 'contractDate', e.target.value)}
+                                  className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-900"
+                                />
+                              </div>
+                              <div className="sm:col-span-1 flex justify-end">
+                                <button
+                                  type="button"
+                                  onClick={() => removeContractFromOrderRound(rIdx, cIdx)}
+                                  className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg"
+                                  title="Xóa dòng hợp đồng này"
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
               </div>
 
               {Object.keys(orderModal.errors).length > 0 && (
