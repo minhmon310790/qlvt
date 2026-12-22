@@ -6,7 +6,8 @@ import {
   ChevronLeft, FileDigit, ArrowDownToLine, 
   X, ShieldAlert, Printer, Filter, ArrowUpDown, FolderCheck,
   ShoppingBag, History, Calendar, ClipboardList, Bell, Send, Check, RotateCcw, RefreshCw, Paperclip,
-  LogOut, Sparkles, Lock, UserCheck, Cloud, CloudOff, Download, Upload, ExternalLink, HardDrive
+  LogOut, Sparkles, Lock, UserCheck, Cloud, CloudOff, Download, Upload, ExternalLink, HardDrive,
+  Minimize2, Maximize2, ChevronRight, MessageCircle, Copy
 } from 'lucide-react';
 
 // --- SUPABASE CLOUD SYNC ENGINE ---
@@ -53,6 +54,7 @@ const ERROR_MESSAGES = {
   TOO_MANY_ATTEMPTS: 'Sai mật khẩu quá nhiều lần. Vui lòng thử lại sau 15 phút.',
   AUTH_REQUIRED: 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.',
   ADMIN_ONLY: 'Chỉ Quản trị viên được làm thao tác này.',
+  ZALO_NOT_SET: 'Quản trị viên chưa cài Zalo bot.',
   USERNAME_TAKEN: 'Tên đăng nhập này đã tồn tại!',
   USERNAME_REQUIRED: 'Vui lòng nhập tên đăng nhập!',
   PASSWORD_TOO_SHORT: 'Mật khẩu phải có ít nhất 6 ký tự.',
@@ -468,6 +470,120 @@ const normalizeContractNo = (s) => {
 
 const orderLabel = (o) => `đơn hàng ${o?.orderNumber || '(chưa có số)'}`;
 
+// ====== PHÂN QUYỀN TỪNG NGƯỜI ======
+// order / contract / task: 'none' = không thấy, 'view' = xem toàn bộ (không sửa), 'edit' = xem & sửa phần của mình
+// weeklyWrite: viết báo cáo giao ban; weeklyView: xem tổng hợp giao ban cả phòng; directive: ghi chỉ đạo
+// (Quyết toán, thanh lý nằm trong quyền Hợp đồng.) Máy chủ kiểm tra lại toàn bộ khi đọc và ghi.
+const DEFAULT_PERMS = { order: 'edit', contract: 'edit', task: 'edit', weeklyWrite: true, weeklyView: false, directive: false };
+const ADMIN_PERMS = { order: 'edit', contract: 'edit', task: 'edit', weeklyWrite: true, weeklyView: true, directive: true };
+const PERM_LEVEL_LABELS = { none: 'Không thấy', view: 'Chỉ xem', edit: 'Xem & sửa' };
+const PERM_AREAS = [
+  { key: 'order', label: 'Đơn hàng' },
+  { key: 'contract', label: 'Hợp đồng (gồm quyết toán, thanh lý)' },
+  { key: 'task', label: 'Giao việc' }
+];
+const userPerms = (u) => (!u ? { order: 'none', contract: 'none', task: 'none', weeklyWrite: false, weeklyView: false, directive: false }
+  : u.role === 'ADMIN' ? ADMIN_PERMS : { ...DEFAULT_PERMS, ...(u.perms || {}) });
+const permsSummary = (u) => {
+  if (u.role === 'ADMIN') return 'Toàn quyền';
+  const p = userPerms(u);
+  const parts = PERM_AREAS.filter(a => p[a.key] !== 'none').map(a => `${a.label.split(' (')[0]}: ${p[a.key] === 'edit' ? 'sửa' : 'xem'}`);
+  const wk = [p.weeklyWrite && 'viết BC', p.weeklyView && 'xem tổng hợp', p.directive && 'chỉ đạo'].filter(Boolean);
+  if (wk.length) parts.push(`Giao ban: ${wk.join(', ')}`);
+  return parts.join(' • ') || 'Không có quyền nào';
+};
+
+// ===== LỊCH HẠN: TÍNH CÁC MỐC CẦN LÀM (dùng chung cho web và Google Apps Script gửi Zalo) =====
+// Chỉ gồm việc CHƯA XONG: hợp đồng (hết hạn, hạn giao hồ sơ quyết toán, hạn thanh lý) và giao việc.
+// Quyết toán / thanh lý phải làm trong tối đa 10 ngày (kể từ ngày nhập đủ giá trị / ngày hết hạn hợp đồng).
+var AGENDA_SETTLE_DAYS = 10;
+var AGENDA_LIQUIDATE_DAYS = 10;
+var AGENDA_SOON_DAYS = 3;
+
+function agendaAddDays(dateStr, n) {
+  var p = String(dateStr).slice(0, 10).split('-').map(Number);
+  var d = new Date(Date.UTC(p[0], p[1] - 1, p[2] + n));
+  return d.toISOString().slice(0, 10);
+}
+function agendaDiff(a, b) {
+  var pa = String(a).slice(0, 10).split('-').map(Number);
+  var pb = String(b).slice(0, 10).split('-').map(Number);
+  return Math.round((Date.UTC(pa[0], pa[1] - 1, pa[2]) - Date.UTC(pb[0], pb[1] - 1, pb[2])) / 86400000);
+}
+function agendaValidDate(s) {
+  return /^\d{4}-\d{2}-\d{2}/.test(String(s || ''));
+}
+
+// opts: { contracts, tasks, users, userId, scope: 'mine' | 'all', perms, today: 'YYYY-MM-DD', fmtCode(code) }
+function svAgendaItems(opts) {
+  var out = [];
+  var today = opts.today;
+  var perms = opts.perms || {};
+  var uid = opts.userId;
+  var all = opts.scope === 'all';
+  var fmt = opts.fmtCode || function (c) { return c || ''; };
+  var nameOf = {};
+  (opts.users || []).forEach(function (u) { nameOf[u.id] = u.fullName || u.username || ''; });
+
+  if (perms.contract && perms.contract !== 'none') {
+    (opts.contracts || []).forEach(function (c) {
+      if (!c || (c.settlement && c.settlement.date)) return;
+      var owners = [c.assignedTo, c.createdBy].filter(Boolean);
+      if (!all && owners.indexOf(uid) < 0) return;
+      var appendices = Array.isArray(c.appendices) ? c.appendices : [];
+      var value = Math.max(0, (Number(c.totalValue) || 0) + appendices.reduce(function (s, ap) { return s + (Number(ap.valueAdjust) || 0); }, 0));
+      var expires = c.expiresAt || '';
+      appendices.forEach(function (ap) { if (ap.newExpiresAt && (!expires || ap.newExpiresAt > expires)) expires = ap.newExpiresAt; });
+      var imports = (c.imports || []).filter(function (i) { return agendaValidDate(i.date); })
+        .sort(function (a, b) { return String(a.date).localeCompare(String(b.date)); });
+      var total = imports.reduce(function (s, i) { return s + (Number(i.value) || 0); }, 0);
+      var code = fmt(c.code);
+      var who = nameOf[c.assignedTo] || nameOf[c.createdBy] || '';
+      var base = { type: 'contract', refId: c.id, owner: who };
+      if (value > 0 && total >= value) {
+        var acc = 0, reached = imports.length ? imports[imports.length - 1].date : '';
+        for (var k = 0; k < imports.length; k++) {
+          acc += Number(imports[k].value) || 0;
+          if (acc >= value) { reached = imports[k].date; break; }
+        }
+        if (!agendaValidDate(reached)) return;
+        out.push(Object.assign({}, base, { key: 'settle:' + c.id, kind: 'settle', date: agendaAddDays(reached, AGENDA_SETTLE_DAYS),
+          title: 'Hạn giao hồ sơ quyết toán HĐ ' + code, note: 'Nhập đủ giá trị ngày ' + reached.slice(8, 10) + '/' + reached.slice(5, 7) }));
+      } else if (agendaValidDate(expires)) {
+        if (agendaDiff(today, expires) <= 0) {
+          out.push(Object.assign({}, base, { key: 'expire:' + c.id, kind: 'expire', date: expires.slice(0, 10),
+            title: 'HĐ ' + code + ' hết hạn', note: imports.length ? 'Chưa nhập đủ giá trị' : 'Chưa nhập hàng' }));
+        } else {
+          out.push(Object.assign({}, base, { key: 'liquidate:' + c.id, kind: 'liquidate', date: agendaAddDays(expires, AGENDA_LIQUIDATE_DAYS),
+            title: 'Hạn thanh lý HĐ ' + code, note: 'Hết hạn ngày ' + expires.slice(8, 10) + '/' + expires.slice(5, 7) }));
+        }
+      }
+    });
+  }
+
+  if (perms.task && perms.task !== 'none') {
+    (opts.tasks || []).forEach(function (t) {
+      if (!t || !agendaValidDate(t.dueDate)) return;
+      var pending = (t.subtasks || []).filter(function (st) {
+        return st && st.status !== 'TRANSFERRED' && st.status !== 'APPROVED' && st.status !== 'PENDING_APPROVAL';
+      });
+      if (!all) pending = pending.filter(function (st) { return st.assigneeId === uid; });
+      if (!pending.length) return;
+      var names = pending.map(function (st) { return nameOf[st.assigneeId] || ''; }).filter(Boolean);
+      out.push({ type: 'task', kind: 'task', key: 'task:' + t.id, refId: t.id, date: t.dueDate.slice(0, 10),
+        title: t.title || 'Công việc', note: '', owner: names.join(', ') });
+    });
+  }
+
+  out.forEach(function (it) {
+    var d = agendaDiff(it.date, today);
+    it.daysLeft = d;
+    it.bucket = d < 0 ? 'overdue' : d === 0 ? 'today' : d <= AGENDA_SOON_DAYS ? 'soon' : 'later';
+  });
+  out.sort(function (a, b) { return a.date === b.date ? a.title.localeCompare(b.title) : a.date.localeCompare(b.date); });
+  return out;
+}
+
 // ====== CẤP SỐ TỰ ĐỘNG: SỐ QĐ PHÊ DUYỆT & SỐ THƯ MỜI CHÀO GIÁ ======
 // Phòng tự cấp riêng, mỗi năm đếm lại từ 1. Năm của số lấy theo ngày QĐ / ngày Thư mời.
 // Số được cấp trên máy chủ (khoá dòng) nên 2 người bấm cùng lúc không bao giờ trùng.
@@ -869,6 +985,27 @@ export default function App() {
     return null;
   });
   const currentUser = session?.user || null;
+  const myPerms = userPerms(currentUser);
+  const canSeeDashboard = myPerms.order !== 'none' || myPerms.contract !== 'none';
+  const canSeeWeekly = myPerms.weeklyWrite || myPerms.weeklyView || myPerms.directive;
+  const canUseTrash = myPerms.order === 'edit' || myPerms.contract === 'edit' || myPerms.task === 'edit';
+  // Màn hình có được mở với quyền hiện tại không (người xem giao ban được mở chi tiết đơn / hợp đồng để xem)
+  const isViewAllowed = (v) => {
+    if (!currentUser) return true;
+    switch (v) {
+      case 'dashboard': return canSeeDashboard;
+      case 'orders': return myPerms.order !== 'none';
+      case 'order_detail': return myPerms.order !== 'none' || myPerms.weeklyView;
+      case 'list': return myPerms.contract !== 'none';
+      case 'detail': return myPerms.contract !== 'none' || myPerms.weeklyView;
+      case 'tasks': return myPerms.task !== 'none';
+      case 'weekly': return canSeeWeekly;
+      case 'trash': return canUseTrash;
+      case 'users': return currentUser.role === 'ADMIN';
+      default: return true;
+    }
+  };
+  const firstAllowedView = () => ['dashboard', 'orders', 'list', 'tasks', 'weekly'].find(isViewAllowed) || 'weekly';
 
   // Xoá các dữ liệu cũ của phiên bản trước còn lưu trong trình duyệt (có cả mật khẩu dạng chữ thường)
   useEffect(() => {
@@ -1031,6 +1168,10 @@ export default function App() {
         setWeekKey(res.weekKey || '');
         if (res.me) {
           setSession(prev => (prev && stableStringify(prev.user) !== stableStringify(res.me)) ? { ...prev, user: res.me } : prev);
+          // Admin vừa đổi quyền của mình -> tải lại toàn bộ cho đúng phần được xem
+          const newPerms = stableStringify(res.me.perms || null);
+          if (!full && permsRef.current !== null && permsRef.current !== newPerms) setTimeout(() => pullNow(true).catch(() => {}), 0);
+          permsRef.current = newPerms;
         }
         setCloudSyncStatus('connected');
         setCloudErrorDetail('');
@@ -1168,6 +1309,11 @@ export default function App() {
 
   // Navigation & Filtering State
   const [view, setView] = useState('dashboard');
+  const permsRef = useRef(null);
+  // Không có quyền xem màn hình hiện tại (VD tài khoản chỉ xem giao ban) -> chuyển sang màn hình được phép
+  useEffect(() => {
+    if (currentUser && !isViewAllowed(view)) setView(firstAllowedView());
+  }, [view, currentUser]);
   const [activeContractId, setActiveContractId] = useState(null);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -1279,6 +1425,154 @@ export default function App() {
   // Hộp cấp số: hiện số gần nhất + ngày của nó, chọn ngày cho số mới rồi mới cấp
   const [numberModal, setNumberModal] = useState({ open: false, type: 'QD', label: '', date: '', loadedYear: null, loading: false, latest: null, currentValue: '', busy: false, error: '' });
   const numberApplyRef = useRef({ applyNumber: null, applyDate: null });
+  // ===== LỊCH HẠN & ZALO =====
+  const [agendaMode, setAgendaMode] = useState('min'); // 'open' = bảng việc hôm nay, 'min' = nút ở góc, 'max' = lịch tháng
+  const [agendaScope, setAgendaScope] = useState('mine');
+  const [agendaMonth, setAgendaMonth] = useState(() => getToday().slice(0, 7));
+  const [agendaDay, setAgendaDay] = useState(() => getToday());
+  const [snoozed, setSnoozed] = useState({});
+  const [zaloModal, setZaloModal] = useState({ open: false, loading: false, info: null, admin: null, tokenInput: '', linkInput: '', busy: false });
+  const agendaShownRef = useRef('');
+  const todayStr = getToday();
+  const canSeeAgenda = myPerms.contract !== 'none' || myPerms.task !== 'none';
+  const canAgendaAll = currentUser?.role === 'ADMIN' || myPerms.contract === 'view' || myPerms.task === 'view';
+  const effAgendaScope = canAgendaAll ? agendaScope : 'mine';
+
+  const agendaItems = useMemo(() => {
+    if (!currentUser) return [];
+    return svAgendaItems({
+      contracts, tasks, users, userId: currentUser.id, scope: effAgendaScope,
+      perms: userPerms(currentUser), today: todayStr, fmtCode: formatContractCode
+    });
+  }, [contracts, tasks, users, currentUser, effAgendaScope, todayStr]);
+
+  // Hoãn sang mai: lưu trên máy này, chỉ có hiệu lực trong ngày hôm nay
+  const snoozeKey = currentUser ? `smart_vattu_snooze_${currentUser.id}` : '';
+  useEffect(() => {
+    if (!snoozeKey) { setSnoozed({}); return; }
+    try { setSnoozed(JSON.parse(localStorage.getItem(snoozeKey) || '{}') || {}); } catch (e) { setSnoozed({}); }
+  }, [snoozeKey]);
+  const isSnoozed = (it) => snoozed[it.key] === todayStr;
+  const snoozeItem = (it, on = true) => {
+    setSnoozed(prev => {
+      const next = {};
+      Object.keys(prev).forEach(k => { if (prev[k] === todayStr) next[k] = prev[k]; });
+      if (on) next[it.key] = todayStr; else delete next[it.key];
+      try { localStorage.setItem(snoozeKey, JSON.stringify(next)); } catch (e) {}
+      return next;
+    });
+    if (on) showToast('Đã hoãn sang mai — sáng mai sẽ nhắc lại.', 'info');
+  };
+
+  const agendaActive = agendaItems.filter(it => it.bucket !== 'later' && !isSnoozed(it));
+  const agendaOverdue = agendaActive.filter(it => it.bucket === 'overdue');
+  const agendaToday = agendaActive.filter(it => it.bucket === 'today');
+  const agendaSoon = agendaActive.filter(it => it.bucket === 'soon');
+  const agendaSnoozedCount = agendaItems.filter(it => it.bucket !== 'later' && isSnoozed(it)).length;
+
+  // Tự bật bảng "Việc cần làm" ở lần mở web đầu tiên trong ngày (trên máy này), nếu có việc
+  useEffect(() => {
+    if (!currentUser || !cloudReady || !canSeeAgenda) return;
+    const key = `smart_vattu_agenda_shown_${currentUser.id}`;
+    if (agendaShownRef.current === key + todayStr) return;
+    agendaShownRef.current = key + todayStr;
+    let last = '';
+    try { last = localStorage.getItem(key) || ''; } catch (e) {}
+    if (last === todayStr) return;
+    try { localStorage.setItem(key, todayStr); } catch (e) {}
+    if (agendaActive.length > 0) setAgendaMode('open');
+  }, [currentUser?.id, cloudReady, todayStr, agendaActive.length > 0]);
+
+  useEffect(() => {
+    if (agendaMode === 'min') return;
+    const onKey = (e) => { if (e.key === 'Escape') setAgendaMode('min'); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [agendaMode]);
+
+  const openAgendaItem = (it) => {
+    setAgendaMode('min');
+    resetAllFilters();
+    if (it.type === 'contract') { setActiveContractId(it.refId); setView('detail'); }
+    else { setActiveTaskId(it.refId); setView('tasks'); }
+  };
+
+  const agendaDueText = (it) => {
+    const d = `${it.date.slice(8, 10)}/${it.date.slice(5, 7)}`;
+    if (it.daysLeft < 0) return `Quá ${-it.daysLeft} ngày (hạn ${d})`;
+    if (it.daysLeft === 0) return `Đến hạn hôm nay (${d})`;
+    return `Còn ${it.daysLeft} ngày (hạn ${d})`;
+  };
+
+  // --- ZALO ---
+  const loadZalo = async (silent = false) => {
+    if (!silent) setZaloModal(prev => ({ ...prev, loading: true }));
+    try {
+      const info = await rpcCall('sv_zalo_my', { p_token: tokenRef.current });
+      let admin = null;
+      if (currentUser?.role === 'ADMIN') admin = await rpcCall('sv_zalo_admin_list', { p_token: tokenRef.current });
+      setZaloModal(prev => ({
+        ...prev, loading: false, info, admin: admin || prev.admin,
+        adminOpen: prev.adminOpen === undefined ? !info.enabled : prev.adminOpen,
+        linkInput: prev.linkInput || (admin && admin.botLink) || ''
+      }));
+    } catch (e) {
+      setZaloModal(prev => ({ ...prev, loading: false }));
+      if (!silent) showToast(errText(e), 'error');
+    }
+  };
+  const openZaloModal = () => {
+    setZaloModal({ open: true, loading: true, info: null, admin: null, tokenInput: '', linkInput: '', busy: false, adminOpen: undefined });
+    loadZalo();
+  };
+  useEffect(() => {
+    if (!zaloModal.open || !zaloModal.info?.code || zaloModal.info?.linked) return;
+    const t = setInterval(() => loadZalo(true), 10000);
+    return () => clearInterval(t);
+  }, [zaloModal.open, zaloModal.info?.code, zaloModal.info?.linked]);
+
+  const handleZaloNewCode = async () => {
+    setZaloModal(prev => ({ ...prev, busy: true }));
+    try {
+      const info = await rpcCall('sv_zalo_new_code', { p_token: tokenRef.current });
+      setZaloModal(prev => ({ ...prev, busy: false, info }));
+    } catch (e) {
+      setZaloModal(prev => ({ ...prev, busy: false }));
+      showToast(errText(e), 'error');
+    }
+  };
+  const handleZaloUnlink = async (userId = null) => {
+    try {
+      await rpcCall('sv_zalo_unlink', { p_token: tokenRef.current, p_user_id: userId });
+      showToast('Đã ngắt kết nối Zalo.', 'info');
+      loadZalo(true);
+    } catch (e) { showToast(errText(e), 'error'); }
+  };
+  const handleZaloTest = async () => {
+    const url = appConfig?.driveScriptUrl;
+    if (!url) { showToast('Admin chưa kết nối Google Apps Script (mục Sao lưu & Khôi phục).', 'error'); return; }
+    setZaloModal(prev => ({ ...prev, busy: true }));
+    try {
+      await callDriveScript(url, { action: 'zaloTest', token: tokenRef.current });
+      showToast('Đã gửi tin thử — mở Zalo xem nhé!');
+    } catch (e) {
+      showToast(`Gửi thử thất bại: ${errText(e)}`, 'error');
+    } finally {
+      setZaloModal(prev => ({ ...prev, busy: false }));
+    }
+  };
+  const handleZaloSaveSetting = async (key, value) => {
+    const v = String(value || '').trim();
+    if (key === 'zalo_bot_link' && v && !/^https:\/\//.test(v)) { showToast('Link bot phải bắt đầu bằng https://', 'error'); return; }
+    try {
+      await rpcCall('sv_settings_set', { p_token: tokenRef.current, p_key: key, p_value: v });
+      showToast(key === 'zalo_bot_token' ? (v ? 'Đã lưu mã bot (token).' : 'Đã xoá mã bot — tắt thông báo Zalo.') : 'Đã lưu link bot.');
+      if (key === 'zalo_bot_token') setZaloModal(prev => ({ ...prev, tokenInput: '' }));
+      await pullNow(false).catch(() => {});
+      loadZalo(true);
+    } catch (e) { showToast(errText(e), 'error'); }
+  };
+
   const [drivePushing, setDrivePushing] = useState(false);
 
   const [trashFilter, setTrashFilter] = useState('ALL');
@@ -1505,9 +1799,13 @@ export default function App() {
     }
   };
 
-  // Tự động tải file .json dự phòng về máy Admin định kỳ mỗi 7 ngày
+  // Tự động tải file .json dự phòng về máy Admin định kỳ mỗi 7 ngày — CHỈ trên máy tính, không làm trên điện thoại / máy tính bảng
   useEffect(() => {
     if (currentUser?.role !== 'ADMIN' || !cloudReady) return;
+    const ua = navigator.userAgent || '';
+    const isPhoneOrTablet = /Android|iPhone|iPad|iPod|Mobile|Zalo|FBAN|FBAV/i.test(ua)
+      || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+    if (isPhoneOrTablet) return;
     try {
       const lastAutoDownload = localStorage.getItem('smart_vattu_last_auto_dl');
       const today = getToday();
@@ -1754,6 +2052,7 @@ export default function App() {
   // Quyền sửa/xóa: Admin sửa/xóa mọi việc; nhân viên sửa/xóa việc do chính mình tạo
   const canManageTask = (task) => {
     if (!task || !currentUser) return false;
+    if (currentUser.role !== 'ADMIN' && userPerms(currentUser).task !== 'edit') return false;
     return currentUser.role === 'ADMIN' || task.createdBy === currentUser.id;
   };
 
@@ -1946,7 +2245,9 @@ export default function App() {
   // Admin thấy tất cả; nhân viên chỉ thấy việc mình được giao hoặc tự tạo
   const visibleTasks = useMemo(() => {
     if (!currentUser) return [];
-    if (currentUser.role === 'ADMIN') return tasks;
+    const tp = userPerms(currentUser).task;
+    if (tp === 'none') return [];
+    if (currentUser.role === 'ADMIN' || tp === 'view') return tasks;
     return tasks.filter(t =>
       t.createdBy === currentUser.id ||
       (t.subtasks || []).some(st => st.assigneeId === currentUser.id)
@@ -2116,7 +2417,9 @@ export default function App() {
   // --- COMPUTED METRICS ---
   const visibleContracts = useMemo(() => {
     if (!currentUser) return [];
-    if (currentUser.role === 'ADMIN') return contracts;
+    const p = userPerms(currentUser);
+    if (currentUser.role === 'ADMIN' || p.contract === 'view' || p.weeklyView) return contracts;
+    if (p.contract === 'none') return [];
     return contracts.filter(c => c.createdBy === currentUser.id);
   }, [contracts, currentUser]);
 
@@ -2175,7 +2478,9 @@ export default function App() {
   // --- COMPUTED METRICS: ORDERS ---
   const visibleOrders = useMemo(() => {
     if (!currentUser) return [];
-    if (currentUser.role === 'ADMIN') return orders;
+    const p = userPerms(currentUser);
+    if (currentUser.role === 'ADMIN' || p.order === 'view' || p.weeklyView) return orders;
+    if (p.order === 'none') return [];
     return orders.filter(o => o.createdBy === currentUser.id);
   }, [orders, currentUser]);
 
@@ -2220,12 +2525,14 @@ export default function App() {
   const canEditContract = (contract) => {
     if (!currentUser || !contract) return false;
     if (currentUser.role === 'ADMIN') return true;
+    if (userPerms(currentUser).contract !== 'edit') return false;
     return contract.createdBy === currentUser.id;
   };
 
   const canEditOrder = (order) => {
     if (!currentUser || !order) return false;
     if (currentUser.role === 'ADMIN') return true;
+    if (userPerms(currentUser).order !== 'edit') return false;
     return order.createdBy === currentUser.id;
   };
 
@@ -3100,7 +3407,7 @@ export default function App() {
     try {
       await rpcCall('sv_user_save', {
         p_token: tokenRef.current,
-        p_user: { id: userData.id || null, username: trimmedUsername, fullName: userData.fullName || '', role: userData.role || 'STAFF', password: pwd }
+        p_user: { id: userData.id || null, username: trimmedUsername, fullName: userData.fullName || '', role: userData.role || 'STAFF', password: pwd, perms: { ...DEFAULT_PERMS, ...(userData.perms || {}) } }
       });
       await pullNow(false);
       showToast(userData.id ? 'Cập nhật tài khoản thành công!' : 'Tạo tài khoản mới thành công!');
@@ -3630,6 +3937,7 @@ export default function App() {
           </div>
 
           <nav className="p-2 space-y-1">
+            {canSeeDashboard && (
             <button
               onClick={() => goMenu('dashboard')}
               className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
@@ -3639,7 +3947,9 @@ export default function App() {
               <Home size={16} className="shrink-0 text-amber-400" />
               <span className="hidden md:inline truncate">Tổng quan</span>
             </button>
+            )}
 
+            {myPerms.order !== 'none' && (
             <button
               onClick={() => goMenu('orders')}
               className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
@@ -3649,7 +3959,9 @@ export default function App() {
               <ShoppingBag size={16} className="shrink-0 text-sky-400" />
               <span className="hidden md:inline truncate">Đơn hàng ({visibleOrders.length})</span>
             </button>
+            )}
 
+            {myPerms.contract !== 'none' && (
             <button
               onClick={() => goMenu('list')}
               className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
@@ -3659,7 +3971,9 @@ export default function App() {
               <FileText size={16} className="shrink-0 text-emerald-400" />
               <span className="hidden md:inline truncate">Hợp đồng ({visibleContracts.length})</span>
             </button>
+            )}
 
+            {myPerms.task !== 'none' && (
             <button
               onClick={() => goMenu('tasks')}
               className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
@@ -3671,7 +3985,9 @@ export default function App() {
                 {currentUser?.role === 'ADMIN' ? 'Giao việc' : 'Công việc'} ({visibleTasks.length})
               </span>
             </button>
+            )}
 
+            {canSeeWeekly && (
             <button
               onClick={() => goMenu('weekly')}
               className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
@@ -3681,7 +3997,9 @@ export default function App() {
               <CheckSquare size={16} className="shrink-0 text-teal-300" />
               <span className="hidden md:inline truncate">Giao ban tuần</span>
             </button>
+            )}
 
+            {canUseTrash && (
             <button
               onClick={() => goMenu('trash')}
               className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
@@ -3691,6 +4009,7 @@ export default function App() {
               <Trash2 size={16} className="shrink-0 text-rose-300" />
               <span className="hidden md:inline truncate">Thùng rác</span>
             </button>
+            )}
 
             {currentUser?.role === 'ADMIN' && (
               <button
@@ -3720,6 +4039,14 @@ export default function App() {
             </div>
           </div>
 
+          <button
+            onClick={openZaloModal}
+            className="w-full mb-1.5 flex items-center justify-center gap-1.5 px-2 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 border border-slate-600 text-[11px] font-medium text-slate-200 transition-colors"
+            title="Nhận thông báo qua Zalo"
+          >
+            <MessageCircle size={13} className="shrink-0 text-sky-300" />
+            <span className="hidden md:inline truncate">Thông báo Zalo</span>
+          </button>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5">
             <button
               onClick={() => {
@@ -3903,15 +4230,15 @@ export default function App() {
 
             {view === 'tasks' ? (
               <div className="flex items-center gap-1.5">
-                <button
+                {myPerms.task === 'edit' && <button
                   onClick={() => openNewTaskModal(true)}
                   className="flex items-center gap-1.5 bg-amber-500 hover:bg-amber-400 text-slate-900 text-xs font-semibold px-3 py-2 rounded-xl shadow-sm transition-all active:scale-95"
                   title="Tự giao việc / đặt nhắc nhở cho chính mình"
                 >
                   <Bell size={15} />
                   <span className="hidden sm:inline">Tự nhắc việc</span>
-                </button>
-                {currentUser?.role === 'ADMIN' && (
+                </button>}
+                {currentUser?.role === 'ADMIN' && myPerms.task === 'edit' && (
                   <button
                     onClick={() => openNewTaskModal(false)}
                     className="flex items-center gap-1.5 bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold px-3 py-2 rounded-xl shadow-sm transition-all active:scale-95"
@@ -3931,15 +4258,15 @@ export default function App() {
                   <ClipboardList size={15} />
                   <span className="hidden sm:inline">Sổ đăng ký số</span>
                 </button>
-                <button
+                {myPerms.order === 'edit' && <button
                   onClick={() => openOrderFormModal()}
                   className="flex items-center gap-1.5 bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold px-3 py-2 rounded-xl shadow-sm transition-all active:scale-95"
                 >
                   <Plus size={15} />
                   <span>Thêm đơn hàng</span>
-                </button>
+                </button>}
               </div>
-            ) : (view !== 'dashboard' && view !== 'weekly' && view !== 'trash' && view !== 'users') ? (
+            ) : (view !== 'dashboard' && view !== 'weekly' && view !== 'trash' && view !== 'users' && myPerms.contract === 'edit') ? (
               view === 'list' && contractSubTab === 'SUPPLIERS' ? (
                 <button
                   onClick={() =>
@@ -4484,7 +4811,7 @@ export default function App() {
                                   </span>
                                 </td>
                                 <td className="px-3 py-2.5 text-center">
-                                  <div className="inline-flex items-center gap-1.5">
+                                  {(myPerms.order === 'edit' || myPerms.contract === 'edit') && <div className="inline-flex items-center gap-1.5">
                                     <button
                                       type="button"
                                       onClick={() => setSupplierModal({ open: true, data: { ...sup } })}
@@ -4501,7 +4828,7 @@ export default function App() {
                                     >
                                       <Trash2 size={13} />
                                     </button>
-                                  </div>
+                                  </div>}
                                 </td>
                               </tr>
                             );
@@ -4749,7 +5076,7 @@ export default function App() {
                           {(activeContract.appendices || []).map((ap, idx) => {
                             const adj = Number(ap.valueAdjust) || 0;
                             return (
-                              <tr key={ap.id} className="hover:bg-slate-50">
+                              <tr key={ap.id || idx} className="hover:bg-slate-50">
                                 <td className="px-3 py-2.5 text-slate-500">{idx + 1}</td>
                                 <td className="px-3 py-2.5 font-mono font-bold text-indigo-700">{ap.number}</td>
                                 <td className="px-3 py-2.5 text-slate-800">{formatDate(ap.signedAt)}</td>
@@ -4852,7 +5179,7 @@ export default function App() {
                         {(activeContract.imports || []).map((imp, idx) => {
                           const ivb = getVatBreakdown(imp);
                           return (
-                            <tr key={imp.id} className="hover:bg-slate-50">
+                            <tr key={imp.id || idx} className="hover:bg-slate-50">
                               <td className="px-3 py-2.5 text-slate-500">{idx + 1}</td>
                               <td className="px-3 py-2.5 text-slate-800">{formatDate(imp.date)}</td>
                               <td className="px-3 py-2.5 font-mono font-semibold text-blue-600">{imp.invoiceNum}</td>
@@ -5494,11 +5821,11 @@ export default function App() {
                   <button
                     onClick={() => {
                       setModalShowPassword(false);
-                      setUserModal({ open: true, data: { username: '', password: '', fullName: '', role: 'STAFF' } });
+                      setUserModal({ open: true, data: { username: '', password: '', fullName: '', role: 'STAFF', perms: { ...DEFAULT_PERMS } } });
                     }}
                     className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold px-3 py-1.5 rounded-xl"
                   >
-                    <Plus size={14} /> Thêm nhân viên
+                    <Plus size={14} /> Thêm tài khoản
                   </button>
                 </div>
               </div>
@@ -5509,7 +5836,7 @@ export default function App() {
                     <tr>
                       <th className="px-4 py-2.5">Tên đăng nhập</th>
                       <th className="px-4 py-2.5">Họ và tên</th>
-                      <th className="px-4 py-2.5">Vai trò</th>
+                      <th className="px-4 py-2.5">Vai trò &amp; quyền</th>
                       <th className="px-4 py-2.5">Số HĐ được giao</th>
                       <th className="px-4 py-2.5 text-center">Thao tác</th>
                     </tr>
@@ -5525,8 +5852,9 @@ export default function App() {
                             <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
                               u.role === 'ADMIN' ? 'bg-purple-50 text-purple-700 border-purple-200' : 'bg-slate-100 text-slate-700 border-slate-200'
                             }`}>
-                              {u.role === 'ADMIN' ? 'Quản trị viên (Admin)' : 'Nhân viên'}
+                              {u.role === 'ADMIN' ? 'Quản trị viên (Admin)' : 'Người dùng'}
                             </span>
+                            {u.role !== 'ADMIN' && <div className="text-[10px] text-slate-500 mt-1 max-w-[260px]">{permsSummary(u)}</div>}
                           </td>
                           <td className="px-4 py-3 text-slate-600">{assignedCount} hợp đồng</td>
                           <td className="px-4 py-3 text-center">
@@ -5547,7 +5875,7 @@ export default function App() {
                               <button
                                 onClick={() => {
                                   setModalShowPassword(false);
-                                  setUserModal({ open: true, data: { ...u, password: '' } });
+                                  setUserModal({ open: true, data: { ...u, password: '', perms: { ...DEFAULT_PERMS, ...(u.role === 'ADMIN' ? {} : (u.perms || {})) } } });
                                 }}
                                 className="p-1.5 text-slate-500 hover:text-blue-600 bg-slate-50 rounded-lg border border-slate-200"
                                 title="Sửa thông tin"
@@ -5638,7 +5966,8 @@ export default function App() {
 
           {/* VIEW: BÁO CÁO GIAO BAN TUẦN */}
           {view === 'weekly' && (() => {
-            const isAdmin = currentUser?.role === 'ADMIN';
+            const isAdmin = myPerms.weeklyView || myPerms.directive;
+            const canDirect = myPerms.directive;
             const weekStart = weekKey ? new Date(weekKey + 'T13:00:00') : null;
             const weekEnd = weekStart ? new Date(weekStart.getTime() + 7 * 86400000) : null;
             const fmtD = (d) => d ? `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}` : '';
@@ -5693,7 +6022,7 @@ export default function App() {
             // ===== PHẦN TRƯỞNG PHÒNG: TỔNG HỢP CẢ PHÒNG =====
             const summary = (() => {
               if (!isAdmin) return null;
-              const staff = users.filter(u => u.role === 'STAFF');
+              const staff = users.filter(u => u.role !== 'ADMIN' && userPerms(u).weeklyWrite);
               const reports = weekReports.filter(r => (r.items || []).length > 0);
               const submittedStaff = staff.filter(u => reports.some(r => r.userId === u.id));
               const allItems = reports.flatMap(r => (r.items || []).map(it => ({ r, it, order: orders.find(o => o.id === it.orderId) })));
@@ -5804,9 +6133,9 @@ export default function App() {
                                       <FileText size={13} /> Hồ sơ ĐH ({docsCount(order)})
                                     </button>
                                   )}
-                                  <button onClick={() => setDirectiveEdit({ key: dkey, text: dir?.text || '' })} className="flex-1 inline-flex items-center justify-center gap-1 h-8 rounded-lg border border-slate-300 font-semibold text-slate-700">
+                                  {canDirect && <button onClick={() => setDirectiveEdit({ key: dkey, text: dir?.text || '' })} className="flex-1 inline-flex items-center justify-center gap-1 h-8 rounded-lg border border-slate-300 font-semibold text-slate-700">
                                     <Send size={13} /> {dir ? 'Sửa chỉ đạo' : 'Chỉ đạo'}
-                                  </button>
+                                  </button>}
                                 </div>
                               )}
                             </div>
@@ -5905,8 +6234,8 @@ export default function App() {
             return (
               <div className="max-w-3xl mx-auto space-y-4 pb-10">
                 {isAdmin && summary}
-                {isAdmin && <div className="pt-2 text-xs font-bold text-slate-500 uppercase tracking-wide print:hidden">Báo cáo của riêng tôi</div>}
-                {editor}
+                {isAdmin && myPerms.weeklyWrite && <div className="pt-2 text-xs font-bold text-slate-500 uppercase tracking-wide print:hidden">Báo cáo của riêng tôi</div>}
+                {myPerms.weeklyWrite && editor}
               </div>
             );
           })()}
@@ -7903,16 +8232,54 @@ export default function App() {
                 />
               </div>
               <div>
-                <label className="block text-slate-700 font-semibold mb-1">Phân quyền</label>
+                <label className="block text-slate-700 font-semibold mb-1">Loại tài khoản</label>
                 <select
                   value={userModal.data.role}
                   onChange={e => setUserModal({ ...userModal, data: { ...userModal.data, role: e.target.value } })}
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900"
                 >
-                  <option value="STAFF">Nhân viên (Chỉ xem HĐ mình tạo/giao)</option>
+                  <option value="STAFF">Người dùng (quyền theo bảng bên dưới)</option>
                   <option value="ADMIN">Quản trị viên (Toàn quyền hệ thống)</option>
                 </select>
               </div>
+              {userModal.data.role !== 'ADMIN' && (() => {
+                const up = { ...DEFAULT_PERMS, ...(userModal.data.perms || {}) };
+                const setP = (k, v) => setUserModal(prev => ({ ...prev, data: { ...prev.data, perms: { ...DEFAULT_PERMS, ...(prev.data.perms || {}), [k]: v } } }));
+                return (
+                  <div className="rounded-xl border border-slate-200 overflow-hidden">
+                    <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 font-semibold text-slate-700">Quyền của tài khoản này</div>
+                    <table className="w-full text-[11px]">
+                      <thead>
+                        <tr className="text-slate-500">
+                          <th className="text-left font-semibold px-3 py-1.5">Mục</th>
+                          {['none', 'view', 'edit'].map(l => <th key={l} className="font-semibold px-1 py-1.5 text-center">{PERM_LEVEL_LABELS[l]}</th>)}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {PERM_AREAS.map(a => (
+                          <tr key={a.key}>
+                            <td className="px-3 py-1.5 text-slate-800">{a.label}</td>
+                            {['none', 'view', 'edit'].map(l => (
+                              <td key={l} className="text-center px-1">
+                                <input type="radio" name={`perm_${a.key}`} checked={up[a.key] === l} onChange={() => setP(a.key, l)} className="w-4 h-4 accent-blue-600" />
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    <div className="px-3 py-2 border-t border-slate-200 space-y-1.5">
+                      <div className="font-semibold text-slate-700">Giao ban tuần</div>
+                      <label className="flex items-center gap-2"><input type="checkbox" checked={!!up.weeklyWrite} onChange={e => setP('weeklyWrite', e.target.checked)} className="w-4 h-4 accent-blue-600" /> Viết báo cáo giao ban của mình</label>
+                      <label className="flex items-center gap-2"><input type="checkbox" checked={!!up.weeklyView} onChange={e => setP('weeklyView', e.target.checked)} className="w-4 h-4 accent-blue-600" /> Xem tổng hợp giao ban cả phòng (mở được chi tiết đơn, hợp đồng để xem)</label>
+                      <label className="flex items-center gap-2"><input type="checkbox" checked={!!up.directive} onChange={e => setP('directive', e.target.checked)} className="w-4 h-4 accent-blue-600" /> Được ghi ý kiến chỉ đạo</label>
+                    </div>
+                    <p className="px-3 py-2 bg-slate-50 border-t border-slate-200 text-[10px] text-slate-500">
+                      "Chỉ xem": thấy toàn bộ của cả phòng nhưng không sửa được. "Xem &amp; sửa": làm việc như nhân viên hiện nay (thấy và sửa phần mình tạo).
+                    </p>
+                  </div>
+                );
+              })()}
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
                 <button
                   type="button"
@@ -9086,9 +9453,334 @@ export default function App() {
         </div>
       )}
 
+      {/* ===== LỊCH HẠN: BẢNG VIỆC CẦN LÀM / NÚT GÓC / LỊCH THÁNG ===== */}
+      {currentUser && canSeeAgenda && (() => {
+        const tagOf = (it) => it.type === 'contract'
+          ? <span className="shrink-0 mt-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-violet-100 text-violet-800">Hợp đồng</span>
+          : <span className="shrink-0 mt-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-800">Việc</span>;
+        const row = (it, withSnooze = true) => {
+          const sn = isSnoozed(it);
+          return (
+            <div key={it.key} className={`flex items-start gap-2 px-4 py-2.5 border-t border-slate-100 ${sn ? 'opacity-60' : 'hover:bg-slate-50'}`}>
+              <button type="button" onClick={() => openAgendaItem(it)} className="flex-1 min-w-0 text-left flex items-start gap-2">
+                {tagOf(it)}
+                <span className="min-w-0">
+                  <span className="block text-[13px] font-semibold text-slate-800 leading-snug">{it.title}</span>
+                  <span className={`block text-[11px] ${it.daysLeft < 0 ? 'text-red-600 font-semibold' : 'text-slate-500'}`}>
+                    {agendaDueText(it)}
+                    {it.note ? <span className="text-slate-500 font-normal"> • {it.note}</span> : null}
+                    {effAgendaScope === 'all' && it.owner ? <span className="text-slate-500 font-normal"> • {it.owner}</span> : null}
+                  </span>
+                </span>
+              </button>
+              {withSnooze && it.daysLeft <= AGENDA_SOON_DAYS && (
+                <button
+                  type="button"
+                  onClick={() => snoozeItem(it, !sn)}
+                  className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-300 text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
+                  title={sn ? 'Bỏ hoãn' : 'Hoãn sang mai (ẩn hôm nay, sáng mai nhắc lại)'}
+                >
+                  <Clock size={12} /> {sn ? 'Bỏ hoãn' : 'Mai'}
+                </button>
+              )}
+            </div>
+          );
+        };
+        const section = (title, list, cls) => list.length > 0 && (
+          <div>
+            <div className={`px-4 pt-3 pb-1.5 text-[11px] font-bold uppercase tracking-wide ${cls}`}>{title} · {list.length}</div>
+            {list.map(it => row(it))}
+          </div>
+        );
+        const scopeToggle = canAgendaAll && (
+          <div className="inline-flex rounded-lg border border-slate-300 overflow-hidden text-[11px] font-semibold">
+            {[['mine', 'Của tôi'], ['all', 'Cả phòng']].map(([k, l]) => (
+              <button key={k} type="button" onClick={() => setAgendaScope(k)} className={`px-2.5 py-1 ${effAgendaScope === k ? 'bg-slate-800 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>{l}</button>
+            ))}
+          </div>
+        );
+        const weekday = ['Chủ nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'][new Date(todayStr + 'T12:00:00').getDay()];
+
+        if (agendaMode === 'min') {
+          return (
+            <button
+              type="button"
+              onClick={() => setAgendaMode('open')}
+              className="fixed bottom-4 right-4 z-30 print:hidden flex items-center gap-2 bg-white border border-slate-300 shadow-lg rounded-full pl-3 pr-4 py-2 hover:bg-slate-50 active:scale-95 transition-all"
+              title="Mở bảng việc cần làm"
+            >
+              <Calendar size={18} className="text-blue-600" />
+              <span className="text-left leading-tight">
+                <span className="block text-[12px] font-bold text-slate-800">{agendaToday.length} hôm nay</span>
+                {agendaOverdue.length > 0
+                  ? <span className="block text-[11px] font-semibold text-red-600">{agendaOverdue.length} quá hạn</span>
+                  : <span className="block text-[11px] text-slate-500">{agendaSoon.length} sắp tới</span>}
+              </span>
+            </button>
+          );
+        }
+
+        if (agendaMode === 'open') {
+          return (
+            <div className="fixed inset-0 z-40 bg-slate-900/30 flex items-end sm:items-center justify-center sm:p-6 print:hidden" onClick={() => setAgendaMode('min')}>
+              <div className="bg-white w-full sm:max-w-xl max-h-[88vh] rounded-t-2xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden" onClick={e => e.stopPropagation()}>
+                <div className="px-4 py-3 border-b border-slate-200 flex items-center gap-2">
+                  <Calendar size={20} className="text-blue-600 shrink-0" />
+                  <div className="flex-1 min-w-0">
+                    <div className="text-base font-bold text-slate-900">Việc cần làm</div>
+                    <div className="text-[11px] text-slate-500">{weekday}, {formatDate(todayStr)}</div>
+                  </div>
+                  {scopeToggle}
+                  <button type="button" onClick={() => setAgendaMode('max')} className="p-2 rounded-lg hover:bg-slate-100 text-slate-600" title="Phóng to: xem lịch tháng"><Maximize2 size={18} /></button>
+                  <button type="button" onClick={() => setAgendaMode('min')} className="p-2 rounded-lg hover:bg-slate-100 text-slate-600" title="Thu nhỏ vào góc"><Minimize2 size={18} /></button>
+                </div>
+                <div className="flex-1 overflow-y-auto pb-2">
+                  {agendaActive.length === 0 ? (
+                    <div className="px-4 py-10 text-center text-sm text-slate-500">
+                      <CheckCircle2 size={28} className="mx-auto mb-2 text-emerald-500" />
+                      Không có việc nào quá hạn, đến hạn hay sắp đến hạn.
+                    </div>
+                  ) : (
+                    <>
+                      {section('Đã quá hạn', agendaOverdue, 'text-red-600')}
+                      {section('Hôm nay', agendaToday, 'text-slate-700')}
+                      {section(`${AGENDA_SOON_DAYS} ngày tới`, agendaSoon, 'text-slate-500')}
+                    </>
+                  )}
+                  {agendaSnoozedCount > 0 && (
+                    <div className="px-4 pt-3 text-[11px] text-slate-500 flex items-center gap-2">
+                      <Clock size={12} /> Đã hoãn sang mai: {agendaSnoozedCount} mục.
+                      <button type="button" onClick={() => setAgendaMode('max')} className="text-blue-700 font-semibold hover:underline">Xem trên lịch</button>
+                    </div>
+                  )}
+                </div>
+                <div className="px-4 py-2.5 border-t border-slate-200 bg-slate-50 flex items-center justify-between text-[11px] text-slate-500">
+                  <span>Bấm vào một mục để mở. Lịch chỉ hiện việc chưa xong.</span>
+                  <button type="button" onClick={() => setAgendaMode('min')} className="px-3 py-1.5 rounded-lg bg-slate-800 text-white font-semibold">Đóng</button>
+                </div>
+              </div>
+            </div>
+          );
+        }
+
+        // ---- PHÓNG TO: LỊCH THÁNG ----
+        const [yy, mm] = agendaMonth.split('-').map(Number);
+        const first = new Date(yy, mm - 1, 1);
+        const lead = (first.getDay() + 6) % 7; // tuần bắt đầu từ thứ Hai
+        const daysInMonth = new Date(yy, mm, 0).getDate();
+        const byDate = {};
+        agendaItems.forEach(it => { (byDate[it.date] = byDate[it.date] || []).push(it); });
+        const cells = [];
+        for (let i = 0; i < lead; i++) cells.push(null);
+        for (let d = 1; d <= daysInMonth; d++) cells.push(`${agendaMonth}-${pad2(d)}`);
+        while (cells.length % 7) cells.push(null);
+        const shiftMonth = (n) => {
+          const dt = new Date(yy, mm - 1 + n, 1);
+          setAgendaMonth(`${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}`);
+        };
+        const dayList = byDate[agendaDay] || [];
+        const showOverdue = agendaDay === todayStr ? agendaItems.filter(it => it.bucket === 'overdue') : [];
+        const chipCls = (it) => it.daysLeft < 0 ? 'bg-red-100 text-red-700' : it.type === 'contract' ? 'bg-violet-100 text-violet-800' : 'bg-amber-100 text-amber-800';
+        const dotCls = (it) => it.daysLeft < 0 ? 'bg-red-500' : it.type === 'contract' ? 'bg-violet-500' : 'bg-amber-500';
+        return (
+          <div className="fixed inset-0 z-40 bg-slate-900/30 sm:p-4 print:hidden" onClick={() => setAgendaMode('min')}>
+            <div className="bg-white w-full h-full sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden" onClick={e => e.stopPropagation()}>
+              <div className="px-2 sm:px-4 py-2.5 border-b border-slate-200 flex items-center gap-1 sm:gap-2">
+                <Calendar size={20} className="hidden sm:block text-blue-600 shrink-0" />
+                <button type="button" onClick={() => shiftMonth(-1)} className="p-1.5 rounded-lg hover:bg-slate-100" title="Tháng trước"><ChevronLeft size={18} /></button>
+                <div className="text-sm sm:text-base font-bold text-slate-900 sm:min-w-[120px] text-center whitespace-nowrap">Tháng {mm}/{yy}</div>
+                <button type="button" onClick={() => shiftMonth(1)} className="p-1.5 rounded-lg hover:bg-slate-100" title="Tháng sau"><ChevronRight size={18} /></button>
+                <button type="button" onClick={() => { setAgendaMonth(todayStr.slice(0, 7)); setAgendaDay(todayStr); }} className="px-2 py-1 rounded-lg border border-slate-300 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap">Hôm nay</button>
+                <div className="flex-1" />
+                {scopeToggle}
+                <button type="button" onClick={() => setAgendaMode('open')} className="p-2 rounded-lg hover:bg-slate-100 text-slate-600" title="Thu về bảng việc hôm nay"><Minimize2 size={18} /></button>
+                <button type="button" onClick={() => setAgendaMode('min')} className="p-2 rounded-lg hover:bg-slate-100 text-slate-600" title="Thu nhỏ vào góc"><X size={18} /></button>
+              </div>
+              <div className="flex-1 overflow-y-auto lg:overflow-hidden lg:grid lg:grid-cols-[minmax(0,1fr)_340px]">
+                <div className="p-2 sm:p-3 lg:overflow-y-auto">
+                  <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-semibold text-slate-500 mb-1">
+                    {['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map(w => <div key={w}>{w}</div>)}
+                  </div>
+                  <div className="grid grid-cols-7 gap-1">
+                    {cells.map((ds, i) => {
+                      if (!ds) return <div key={i} />;
+                      const list = byDate[ds] || [];
+                      const isToday = ds === todayStr;
+                      const isSel = ds === agendaDay;
+                      return (
+                        <button
+                          key={i}
+                          type="button"
+                          onClick={() => setAgendaDay(ds)}
+                          className={`min-h-[56px] sm:min-h-[92px] rounded-lg border p-1 text-left align-top flex flex-col ${isSel ? 'border-blue-500 ring-2 ring-blue-200' : 'border-slate-200 hover:border-slate-400'} ${isToday ? 'bg-blue-50' : 'bg-white'}`}
+                        >
+                          <span className={`text-[11px] font-bold ${isToday ? 'text-blue-700' : 'text-slate-600'}`}>{Number(ds.slice(8, 10))}</span>
+                          <span className="hidden sm:flex flex-col gap-0.5 mt-0.5 w-full">
+                            {list.slice(0, 3).map(it => (
+                              <span key={it.key} className={`block truncate rounded px-1 text-[10px] font-semibold ${chipCls(it)}`}>{it.title}</span>
+                            ))}
+                            {list.length > 3 && <span className="text-[10px] text-slate-500">+{list.length - 3} mục</span>}
+                          </span>
+                          <span className="flex sm:hidden flex-wrap gap-0.5 mt-1">
+                            {list.slice(0, 4).map(it => <span key={it.key} className={`w-1.5 h-1.5 rounded-full ${dotCls(it)}`} />)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="flex flex-wrap gap-3 px-1 pt-2 text-[11px] text-slate-500">
+                    <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-violet-500" /> Hợp đồng</span>
+                    <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-amber-500" /> Việc</span>
+                    <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-red-500" /> Quá hạn</span>
+                  </div>
+                </div>
+                <div className="border-t lg:border-t-0 lg:border-l border-slate-200 lg:overflow-y-auto pb-4">
+                  <div className="px-4 pt-3 pb-1 text-sm font-bold text-slate-800">{agendaDay === todayStr ? 'Hôm nay' : formatDate(agendaDay)}</div>
+                  {showOverdue.length > 0 && (
+                    <div>
+                      <div className="px-4 pt-2 pb-1 text-[11px] font-bold uppercase tracking-wide text-red-600">Đã quá hạn · {showOverdue.length}</div>
+                      {showOverdue.map(it => row(it))}
+                    </div>
+                  )}
+                  {dayList.filter(it => it.bucket !== 'overdue' || agendaDay !== todayStr).length === 0 && showOverdue.length === 0 ? (
+                    <div className="px-4 py-6 text-[12px] text-slate-500">Không có việc nào đến hạn ngày này.</div>
+                  ) : (
+                    dayList.filter(it => agendaDay !== todayStr || it.bucket !== 'overdue').map(it => row(it))
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ===== HỘP KẾT NỐI ZALO ===== */}
+      {zaloModal.open && (() => {
+        const info = zaloModal.info;
+        const adm = zaloModal.admin;
+        const isAdmin = currentUser?.role === 'ADMIN';
+        const linkedIds = new Set((adm?.links || []).map(l => l.userId));
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4" onClick={() => setZaloModal(prev => ({ ...prev, open: false }))}>
+            <div className="bg-white w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl shadow-2xl text-sm" onClick={e => e.stopPropagation()}>
+              <div className="px-5 py-3 border-b border-slate-200 flex items-center gap-2 bg-sky-50 sticky top-0">
+                <MessageCircle size={18} className="text-sky-700" />
+                <h3 className="font-bold text-slate-900 flex-1">Nhận thông báo qua Zalo</h3>
+                <button onClick={() => setZaloModal(prev => ({ ...prev, open: false }))} className="p-1 rounded-lg hover:bg-sky-100 text-slate-500"><X size={18} /></button>
+              </div>
+              <div className="p-5 space-y-4">
+                {zaloModal.loading && !info ? (
+                  <div className="text-slate-500 flex items-center gap-2"><RefreshCw size={14} className="animate-spin" /> Đang tải…</div>
+                ) : !info?.enabled ? (
+                  <div className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-amber-900 text-[13px]">
+                    Quản trị viên chưa cài Zalo bot cho phòng.{isAdmin ? ' Làm theo phần "Cài đặt bot" bên dưới.' : ''}
+                  </div>
+                ) : info.linked ? (
+                  <div className="space-y-3">
+                    <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-emerald-900 text-[13px] flex items-start gap-2">
+                      <CheckCircle2 size={18} className="shrink-0 mt-0.5" />
+                      <span>Đã kết nối với Zalo <strong>{info.displayName || ''}</strong>{info.linkedAt ? ` từ ${new Date(info.linkedAt).toLocaleDateString('vi-VN')}` : ''}.</span>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button onClick={handleZaloTest} disabled={zaloModal.busy} className="px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white font-semibold inline-flex items-center gap-1.5"><Send size={14} /> Gửi tin thử</button>
+                      <button onClick={() => handleZaloUnlink()} className="px-3 py-2 rounded-xl border border-slate-300 hover:bg-slate-50 font-semibold text-slate-700">Ngắt kết nối</button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="flex gap-3">
+                      <span className="shrink-0 w-6 h-6 rounded-full bg-sky-600 text-white text-xs font-bold flex items-center justify-center">1</span>
+                      <div className="flex-1">
+                        <div className="font-semibold text-slate-800">Mở bot SMART VẬT TƯ trên Zalo</div>
+                        {info.botLink
+                          ? <a href={info.botLink} target="_blank" rel="noreferrer" className="mt-1.5 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-semibold text-[13px]"><ExternalLink size={14} /> Mở Zalo bot</a>
+                          : <div className="text-[12px] text-slate-500 mt-1">Hỏi Quản trị viên tên bot, tìm trên Zalo rồi bấm Quan tâm.</div>}
+                      </div>
+                    </div>
+                    <div className="flex gap-3">
+                      <span className="shrink-0 w-6 h-6 rounded-full bg-sky-600 text-white text-xs font-bold flex items-center justify-center">2</span>
+                      <div className="flex-1">
+                        <div className="font-semibold text-slate-800">Nhắn mã 6 số này cho bot</div>
+                        {info.code ? (
+                          <div className="mt-1.5 flex items-center gap-2">
+                            <span className="font-mono text-2xl font-bold tracking-[0.3em] text-slate-900 bg-slate-100 rounded-xl px-3 py-1">{info.code}</span>
+                            <button onClick={() => { try { navigator.clipboard.writeText(info.code); showToast('Đã chép mã.'); } catch (e) {} }} className="p-2 rounded-lg border border-slate-300 hover:bg-slate-50" title="Chép mã"><Copy size={14} /></button>
+                          </div>
+                        ) : (
+                          <button onClick={handleZaloNewCode} disabled={zaloModal.busy} className="mt-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-white font-semibold text-[13px]">Lấy mã</button>
+                        )}
+                        {info.code && (
+                          <div className="text-[12px] text-slate-500 mt-1.5 flex items-center gap-1.5">
+                            <RefreshCw size={12} className="animate-spin" /> Đang chờ bot xác nhận (trong vòng 5 phút). Mã hết hạn sau 30 phút.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="rounded-xl bg-slate-50 border border-slate-200 px-4 py-3 text-[12px] text-slate-600 space-y-1">
+                  <div className="font-semibold text-slate-700">Bạn sẽ nhận được:</div>
+                  <div>• 7h30 sáng: việc và hợp đồng của mình đã quá hạn, đến hạn hôm nay, sắp đến hạn trong {AGENDA_SOON_DAYS} ngày (không có gì thì không gửi).</div>
+                  <div>• Trong vòng 5 phút: khi được giao việc, khi có chỉ đạo giao ban và các thông báo khác trên web.</div>
+                  <div>• Tin chỉ ghi số hợp đồng, tên việc và ngày hạn — không ghi giá trị.</div>
+                </div>
+
+                {isAdmin && (
+                  <details className="rounded-xl border border-slate-200" open={!!zaloModal.adminOpen} onToggle={e => { const o = e.currentTarget.open; setZaloModal(prev => (prev.adminOpen === o ? prev : { ...prev, adminOpen: o })); }}>
+                    <summary className="px-4 py-2.5 font-semibold text-slate-800 cursor-pointer">Cài đặt bot (Quản trị viên)</summary>
+                    <div className="px-4 pb-4 space-y-3 text-[13px]">
+                      <ol className="list-decimal pl-5 text-[12px] text-slate-600 space-y-0.5">
+                        <li>Trên điện thoại, mở Zalo, tìm OA <strong>Zalo Bot Manager</strong>, chọn tạo bot. Zalo gửi <strong>Bot Token</strong> qua tin nhắn.</li>
+                        <li>Dán Bot Token vào ô dưới, bấm Lưu. Dán link chia sẻ bot (dạng https://zalo.me/…) để mọi người mở nhanh.</li>
+                        <li>Trong Google Apps Script: cập nhật mã mới, chạy lại hàm <strong>caiDat</strong> và triển khai phiên bản mới.</li>
+                      </ol>
+                      <div>
+                        <label className="block text-slate-700 font-semibold mb-1">Bot Token {adm?.tokenSet ? <span className="text-emerald-700 font-normal">(đã lưu — nhập lại để thay)</span> : null}</label>
+                        <div className="flex gap-2">
+                          <input type="password" autoComplete="off" value={zaloModal.tokenInput} onChange={e => setZaloModal(prev => ({ ...prev, tokenInput: e.target.value }))} placeholder="Dán Bot Token" className="flex-1 bg-white border border-slate-300 rounded-xl px-3 py-2 font-mono" />
+                          <button onClick={() => handleZaloSaveSetting('zalo_bot_token', zaloModal.tokenInput)} disabled={!zaloModal.tokenInput.trim()} className="px-3 py-2 rounded-xl bg-slate-800 disabled:opacity-40 text-white font-semibold">Lưu</button>
+                        </div>
+                        {adm?.tokenSet && <button onClick={() => handleZaloSaveSetting('zalo_bot_token', '')} className="mt-1 text-[11px] text-red-600 hover:underline">Xoá token (tắt thông báo Zalo)</button>}
+                      </div>
+                      <div>
+                        <label className="block text-slate-700 font-semibold mb-1">Link bot</label>
+                        <div className="flex gap-2">
+                          <input type="url" value={zaloModal.linkInput} onChange={e => setZaloModal(prev => ({ ...prev, linkInput: e.target.value }))} placeholder="https://zalo.me/..." className="flex-1 bg-white border border-slate-300 rounded-xl px-3 py-2" />
+                          <button onClick={() => handleZaloSaveSetting('zalo_bot_link', zaloModal.linkInput)} className="px-3 py-2 rounded-xl bg-slate-800 text-white font-semibold">Lưu</button>
+                        </div>
+                      </div>
+                      {!appConfig?.driveScriptUrl && (
+                        <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-[12px] text-amber-900">Chưa kết nối Google Apps Script (mục Sao lưu &amp; Khôi phục). Zalo chỉ chạy được sau khi kết nối.</div>
+                      )}
+                      <div>
+                        <div className="font-semibold text-slate-700 mb-1">Ai đã kết nối</div>
+                        <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl">
+                          {users.map(u => (
+                            <div key={u.id} className="px-3 py-2 flex items-center gap-2 text-[12px]">
+                              <span className="flex-1 text-slate-800">{u.fullName}</span>
+                              {linkedIds.has(u.id) ? (
+                                <>
+                                  <span className="text-emerald-700 font-semibold">Đã kết nối</span>
+                                  {u.id !== currentUser?.id && <button onClick={() => handleZaloUnlink(u.id)} className="text-red-600 hover:underline">Ngắt</button>}
+                                </>
+                              ) : <span className="text-slate-400">Chưa</span>}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  </details>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* TOAST NOTIFICATION */}
       {toast && (
-        <div className="fixed bottom-4 right-4 z-50 flex items-center gap-2 bg-white border border-slate-200 text-slate-800 font-medium px-4 py-2.5 rounded-xl shadow-xl text-xs animate-bounce">
+        <div className={`fixed ${currentUser && canSeeAgenda && agendaMode === 'min' ? 'bottom-20' : 'bottom-4'} right-4 z-50 flex items-center gap-2 bg-white border border-slate-200 text-slate-800 font-medium px-4 py-2.5 rounded-xl shadow-xl text-xs animate-bounce`}>
           <span className={`w-2.5 h-2.5 rounded-full ${toast.type === 'error' ? 'bg-red-500' : toast.type === 'info' ? 'bg-blue-500' : 'bg-emerald-500'}`} />
           <span>{toast.message}</span>
         </div>
