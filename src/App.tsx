@@ -18,71 +18,121 @@ const getSupabaseConfig = () => {
 
 const SUPABASE_CFG = getSupabaseConfig();
 
-const fetchCloudStore = async (storeKey) => {
-  if (!SUPABASE_CFG.enabled) return { ok: false, reason: 'Chưa có cấu hình URL/Key' };
+// --- GỌI MÁY CHỦ SUPABASE (chỉ qua các hàm sv_* đã được kiểm soát quyền) ---
+const rpcCall = async (fn, args = {}) => {
+  let res;
   try {
-    const res = await fetch(
-      `${SUPABASE_CFG.url}/rest/v1/app_store?key=eq.${encodeURIComponent(storeKey)}&select=value`,
-      {
-        headers: {
-          apikey: SUPABASE_CFG.key,
-          Authorization: `Bearer ${SUPABASE_CFG.key}`,
-          Accept: 'application/json'
-        }
-      }
-    );
-    if (!res.ok) {
-      const errText = await res.text().catch(() => '');
-      return { ok: false, status: res.status, reason: errText || `HTTP ${res.status}` };
-    }
-    const rows = await res.json();
-    return { ok: true, value: Array.isArray(rows) && rows.length > 0 ? rows[0].value : undefined };
-  } catch (e) {
-    return { ok: false, reason: e?.message || 'Lỗi kết nối mạng' };
-  }
-};
-
-const pushCloudStore = async (storeKey, value) => {
-  if (!SUPABASE_CFG.enabled) return false;
-  try {
-    const res = await fetch(`${SUPABASE_CFG.url}/rest/v1/app_store?on_conflict=key`, {
+    res = await fetch(`${SUPABASE_CFG.url}/rest/v1/rpc/${fn}`, {
       method: 'POST',
       headers: {
         apikey: SUPABASE_CFG.key,
         Authorization: `Bearer ${SUPABASE_CFG.key}`,
         'Content-Type': 'application/json',
-        Prefer: 'resolution=merge-duplicates,return=minimal'
+        Accept: 'application/json'
       },
-      body: JSON.stringify([{ key: storeKey, value, updated_at: new Date().toISOString() }])
+      body: JSON.stringify(args)
     });
-    return res.ok;
   } catch (e) {
-    return false;
+    throw new Error('NETWORK');
   }
+  const text = await res.text();
+  let body = null;
+  try { body = text ? JSON.parse(text) : null; } catch (e) { body = text; }
+  if (!res.ok) {
+    const msg = (body && typeof body === 'object' && body.message) ? body.message : `HTTP_${res.status}`;
+    const err = new Error(msg);
+    err.status = res.status;
+    throw err;
+  }
+  return body;
 };
 
-// --- GOOGLE DRIVE BACKUP ENGINE (VIA APPS SCRIPT WEB APP) ---
-const pushGoogleDriveBackup = async (webhookUrl, fileName, payloadObj) => {
-  const cleanUrl = (webhookUrl || '').trim();
-  if (!cleanUrl) return { ok: false, reason: 'Chưa cấu hình URL Google Apps Script' };
+const ERROR_MESSAGES = {
+  NETWORK: 'Mất kết nối mạng hoặc máy chủ',
+  BAD_LOGIN: 'Tên đăng nhập hoặc mật khẩu không chính xác!',
+  TOO_MANY_ATTEMPTS: 'Sai mật khẩu quá nhiều lần. Vui lòng thử lại sau 15 phút.',
+  AUTH_REQUIRED: 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.',
+  ADMIN_ONLY: 'Chỉ Quản trị viên được làm thao tác này.',
+  USERNAME_TAKEN: 'Tên đăng nhập này đã tồn tại!',
+  USERNAME_REQUIRED: 'Vui lòng nhập tên đăng nhập!',
+  PASSWORD_TOO_SHORT: 'Mật khẩu phải có ít nhất 6 ký tự.',
+  BAD_OLD_PASSWORD: 'Mật khẩu hiện tại không chính xác!',
+  LAST_ADMIN: 'Phải còn ít nhất 1 tài khoản Quản trị viên.',
+  CANNOT_DELETE_SELF: 'Không thể xoá chính tài khoản đang đăng nhập.',
+  USER_NOT_FOUND: 'Không tìm thấy tài khoản.',
+  EMPTY_BACKUP: 'File sao lưu không có dữ liệu.',
+  NOT_IN_TRASH: 'Mục này không còn trong thùng rác.',
+  BAD_SECRET: 'Mã bí mật sao lưu không đúng.',
+  BAD_INPUT: 'Dữ liệu gửi lên không hợp lệ.',
+  HTTP_404: 'Máy chủ chưa được cài đặt (chưa chạy file SQL nâng cấp trên Supabase).'
+};
+const errText = (e) => ERROR_MESSAGES[e?.message] || e?.message || 'Lỗi kết nối máy chủ';
+
+// So sánh dữ liệu không phụ thuộc thứ tự các trường
+const stableStringify = (v) => {
+  if (v === null || typeof v !== 'object') return JSON.stringify(v === undefined ? null : v);
+  if (Array.isArray(v)) return '[' + v.map(x => (x === undefined ? 'null' : stableStringify(x))).join(',') + ']';
+  return '{' + Object.keys(v).filter(k => v[k] !== undefined).sort().map(k => JSON.stringify(k) + ':' + stableStringify(v[k])).join(',') + '}';
+};
+
+// --- GOOGLE DRIVE (QUA GOOGLE APPS SCRIPT CỦA PHÒNG) ---
+const callDriveScript = async (url, payload) => {
+  let res;
   try {
-    await fetch(cleanUrl, {
-      method: 'POST',
-      mode: 'no-cors',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({
-        fileName,
-        content: JSON.stringify(payloadObj, null, 2)
-      })
-    });
-    return { ok: true };
+    res = await fetch(url, { method: 'POST', body: JSON.stringify(payload), redirect: 'follow' });
   } catch (e) {
-    return { ok: false, reason: e?.message || 'Lỗi kết nối Google Drive' };
+    throw new Error('Không kết nối được Google Drive (kiểm tra mạng hoặc link Apps Script).');
   }
+  const text = await res.text();
+  let body;
+  try { body = JSON.parse(text); } catch (e) {
+    throw new Error('Google Drive trả về dữ liệu lạ. Kiểm tra link Apps Script (đuôi /exec, quyền truy cập "Bất kỳ ai").');
+  }
+  if (!body || !body.ok) throw new Error((body && body.error) || 'Lỗi Google Drive');
+  return body;
 };
 
 // --- UTILITIES ---
-const getToday = () => new Date().toISOString().split('T')[0];
+// Lấy ngày hôm nay theo giờ máy (giờ Việt Nam), tránh lệch ngày do toISOString dùng giờ UTC
+const pad2 = (n) => String(n).padStart(2, '0');
+const getToday = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+};
+
+// Chuyển Date -> chuỗi "YYYY-MM-DDTHH:mm" theo giờ máy (dùng cho ô datetime-local)
+const toLocalDateTimeInput = (d) => {
+  if (!d || Number.isNaN(d.getTime())) return '';
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+};
+
+// Hiển thị "08:00 ngày 15/12/2026"
+const formatDateTime = (str) => {
+  if (!str) return '---';
+  const d = new Date(str);
+  if (Number.isNaN(d.getTime())) return String(str);
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())} ngày ${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${d.getFullYear()}`;
+};
+
+// Cộng thêm 1 chu kỳ lặp cho mốc nhắc nhở
+const addRepeatInterval = (date, repeat) => {
+  const next = new Date(date.getTime());
+  if (repeat === 'DAILY') next.setDate(next.getDate() + 1);
+  else if (repeat === 'WEEKLY') next.setDate(next.getDate() + 7);
+  else if (repeat === 'MONTHLY') next.setMonth(next.getMonth() + 1);
+  else if (repeat === 'WORKDAYS') {
+    do { next.setDate(next.getDate() + 1); } while (next.getDay() === 0 || next.getDay() === 6);
+  }
+  return next;
+};
+
+const REMIND_REPEAT_LABELS = {
+  NONE: 'Không lặp lại',
+  DAILY: 'Hằng ngày',
+  WORKDAYS: 'Các ngày làm việc (T2–T6)',
+  WEEKLY: 'Hằng tuần',
+  MONTHLY: 'Hằng tháng'
+};
 
 const normalizeDriveUrl = (url) => {
   const clean = (url || '').trim();
@@ -401,38 +451,156 @@ const calculateOrderStage = (order) => {
   return { key: 'NEW', step: 0, label: 'Mới tiếp nhận (CV/ĐH)', color: 'bg-slate-100 text-slate-700 border-slate-200', icon: '⚪' };
 };
 
-const validateOrderData = (data, allOrders) => {
+// Chuẩn hóa số văn bản để so trùng: bỏ khoảng trắng, không phân biệt hoa/thường, Đ = D
+// VD: "784 / CV", "784/cv" và "784/CV" được coi là cùng một số
+const normalizeDocNo = (s) =>
+  String(s || '').normalize('NFC').trim().toLowerCase().replace(/\s+/g, '').replace(/đ/g, 'd');
+
+// Ô có thể nhập nhiều số (VD Số CV: "827/CV, 836/CV") -> tách thành từng số
+const splitDocNos = (s) => String(s || '').split(/[,;\n]+/).map(x => x.trim()).filter(Boolean);
+
+// Chuẩn hóa số hợp đồng (tự thêm đuôi /HĐ-TCS-KH như khi lưu) để so trùng
+const normalizeContractNo = (s) => {
+  const n = normalizeDocNo(s);
+  if (!n) return '';
+  return /\/hd-tcs-kh$/.test(n) ? n : `${n}/hd-tcs-kh`;
+};
+
+const orderLabel = (o) => `đơn hàng ${o?.orderNumber || '(chưa có số)'}`;
+
+// ====== CẤP SỐ TỰ ĐỘNG: SỐ QĐ PHÊ DUYỆT & SỐ THƯ MỜI CHÀO GIÁ ======
+// Phòng tự cấp riêng, mỗi năm đếm lại từ 1. Năm của số lấy theo ngày QĐ / ngày Thư mời.
+// Số được cấp trên máy chủ (khoá dòng) nên 2 người bấm cùng lúc không bao giờ trùng.
+const DOC_SERIES = {
+  QD: { label: 'Quyết định phê duyệt', short: 'Số QĐ', suffix: 'QĐ-TCS-VT' },
+  TM: { label: 'Thư mời chào giá', short: 'Số TM', suffix: 'TM-TCS-VT' }
+};
+const formatSeriesNo = (type, n) => `${n}/${DOC_SERIES[type].suffix}`;
+// Đọc phần số từ "1410/QĐ-TCS-VT" (chấp nhận gõ khác hoa/thường, có dấu cách). Không đúng mẫu -> null
+const parseSeriesNo = (type, value) => {
+  const m = normalizeDocNo(value).match(/^0*(\d+)\/(.+)$/);
+  if (!m || m[2] !== normalizeDocNo(DOC_SERIES[type].suffix)) return null;
+  return parseInt(m[1], 10);
+};
+const yearOfDate = (dateStr) => {
+  const y = parseInt(String(dateStr || '').slice(0, 4), 10);
+  return Number.isFinite(y) && y > 1900 ? y : new Date().getFullYear();
+};
+// Liệt kê mọi số QĐ / TM đã dùng trong các đơn hàng
+const collectSeriesEntries = (type, allOrders) => {
+  const out = [];
+  (allOrders || []).forEach(o => {
+    if (type === 'QD') {
+      const n = parseSeriesNo('QD', o.decisionNumber);
+      if (n !== null) {
+        const date = o.decisionDate || o.orderDate || '';
+        out.push({ n, year: yearOfDate(date), date, raw: o.decisionNumber, orderId: o.id, orderNumber: o.orderNumber, createdByName: o.createdByName || '' });
+      }
+    } else {
+      getNormalizedOrderRounds(o).forEach(r => {
+        const n = parseSeriesNo('TM', r.invitationNumber);
+        if (n !== null) {
+          const date = r.invitationDate || o.decisionDate || o.orderDate || '';
+          out.push({ n, year: yearOfDate(date), date, raw: r.invitationNumber, orderId: o.id, orderNumber: o.orderNumber, roundName: r.name || '', createdByName: o.createdByName || '' });
+        }
+      });
+    }
+  });
+  return out;
+};
+
+const validateOrderData = (data, allOrders, allContracts = []) => {
   const errors = {};
-  const trimDec = (data.decisionNumber || '').trim().toLowerCase();
+  const trimDec = normalizeDocNo(data.decisionNumber);
   const rounds = getNormalizedOrderRounds(data);
+  const otherOrders = (allOrders || []).filter(o => o.id !== data.id);
+
+  // 0. Kiểm tra trùng Số CV trên toàn hệ thống (ô này có thể nhập nhiều số, kiểm tra từng số)
+  const cvList = splitDocNos(data.cvNumber);
+  const seenCv = new Set();
+  for (const cv of cvList) {
+    const key = normalizeDocNo(cv);
+    if (seenCv.has(key)) {
+      errors.cvNumber = `Số CV "${cv}" bị nhập lặp lại 2 lần trong đơn hàng này!`;
+      break;
+    }
+    seenCv.add(key);
+    const dupCv = otherOrders.find(o => splitDocNos(o.cvNumber).some(x => normalizeDocNo(x) === key));
+    if (dupCv) {
+      errors.cvNumber = `Số CV "${cv}" đã có ở ${orderLabel(dupCv)}!`;
+      break;
+    }
+  }
 
   // 1. Kiểm tra trùng lặp Số Quyết định & Số Thư mời trên toàn hệ thống
   if (trimDec) {
-    const dupDec = allOrders.find(o => o.id !== data.id && (o.decisionNumber || '').trim().toLowerCase() === trimDec);
+    const dupDec = otherOrders.find(o => normalizeDocNo(o.decisionNumber) === trimDec);
     if (dupDec) {
-      errors.decisionNumber = 'Số Quyết định này đã tồn tại ở đơn hàng khác!';
+      errors.decisionNumber = `Số Quyết định này đã tồn tại ở ${orderLabel(dupDec)}!`;
     }
   }
 
   const seenInvInCurrent = new Set();
+  const seenSdInCurrent = new Set();
+  const seenHdInCurrent = new Set();
   for (let i = 0; i < rounds.length; i++) {
     const r = rounds[i];
-    const trimInv = (r.invitationNumber || '').trim().toLowerCase();
+    const trimInv = normalizeDocNo(r.invitationNumber);
     if (trimInv) {
       if (seenInvInCurrent.has(trimInv)) {
         errors[`round_${i}_invitationNumber`] = 'Số Thư mời này bị trùng giữa các đợt trong cùng đơn hàng!';
       } else {
         seenInvInCurrent.add(trimInv);
-        const dupInvOther = allOrders.find(o => {
-          if (o.id === data.id) return false;
-          const otherRounds = getNormalizedOrderRounds(o);
-          return otherRounds.some(or => (or.invitationNumber || '').trim().toLowerCase() === trimInv);
-        });
+        const dupInvOther = otherOrders.find(o =>
+          getNormalizedOrderRounds(o).some(or => normalizeDocNo(or.invitationNumber) === trimInv)
+        );
         if (dupInvOther) {
-          errors[`round_${i}_invitationNumber`] = `Số Thư mời này đã tồn tại ở đơn hàng ${dupInvOther.orderNumber || 'khác'}!`;
+          errors[`round_${i}_invitationNumber`] = `Số Thư mời này đã tồn tại ở ${orderLabel(dupInvOther)}!`;
         }
       }
     }
+
+    // Số QĐ lựa chọn nhà cung cấp
+    const trimSd = normalizeDocNo(r.supplierDecisionNumber);
+    if (trimSd) {
+      if (seenSdInCurrent.has(trimSd)) {
+        errors[`round_${i}_supplierDecisionNumber`] = 'Số QĐ LC NCC này bị trùng giữa các đợt trong cùng đơn hàng!';
+      } else {
+        seenSdInCurrent.add(trimSd);
+        const dupSd = otherOrders.find(o =>
+          getNormalizedOrderRounds(o).some(or => normalizeDocNo(or.supplierDecisionNumber) === trimSd)
+        );
+        if (dupSd) {
+          errors[`round_${i}_supplierDecisionNumber`] = `Số QĐ LC NCC này đã tồn tại ở ${orderLabel(dupSd)}!`;
+        }
+      }
+    }
+
+    // Số Hợp đồng ký từ đợt này
+    (r.contracts || []).forEach((rc, j) => {
+      if (!(rc.contractNumber || '').trim()) return;
+      const hdKey = normalizeContractNo(rc.contractNumber);
+      const errKey = `round_${i}_contract_${j}_contractNumber`;
+      if (seenHdInCurrent.has(hdKey)) {
+        errors[errKey] = 'Số hợp đồng này bị nhập lặp lại trong cùng đơn hàng!';
+        return;
+      }
+      seenHdInCurrent.add(hdKey);
+      const dupInOrder = otherOrders.find(o =>
+        getNormalizedOrderRounds(o).some(or => (or.contracts || []).some(c => c.contractNumber && normalizeContractNo(c.contractNumber) === hdKey))
+      );
+      if (dupInOrder) {
+        errors[errKey] = `Số HĐ ${formatContractCode(rc.contractNumber)} đã có ở ${orderLabel(dupInOrder)}!`;
+        return;
+      }
+      // Hợp đồng đã tạo trong mục Hợp đồng nhưng gắn với đơn hàng khác
+      const dupContract = (allContracts || []).find(c =>
+        c.orderId && c.orderId !== data.id && normalizeContractNo(c.code) === hdKey
+      );
+      if (dupContract) {
+        errors[errKey] = `Số HĐ ${formatContractCode(rc.contractNumber)} đã được tạo cho ${dupContract.orderNumber ? `đơn hàng ${dupContract.orderNumber}` : 'đơn hàng khác'}!`;
+      }
+    });
     if (r.invitationDate && data.decisionDate && diffDays(r.invitationDate, data.decisionDate) < 0) {
       errors[`round_${i}_invitationDate`] = 'Ngày Thư mời phải lớn hơn hoặc bằng Ngày Quyết định.';
     }
@@ -586,6 +754,14 @@ const TASK_STATUS_META = {
   COMPLETED: { label: 'Hoàn thành', color: 'bg-emerald-50 text-emerald-700 border-emerald-200', icon: '🏆' }
 };
 
+// Việc tự giao: người tạo cũng là người thực hiện duy nhất (tự nhắc nhở cho chính mình)
+const isSelfTask = (task) => {
+  if (!task) return false;
+  if (task.selfAssigned) return true;
+  const subs = (task.subtasks || []).filter(st => st.status !== 'TRANSFERRED');
+  return subs.length === 1 && subs[0].assigneeId === task.createdBy && (task.subtasks || []).length === 1;
+};
+
 const getEffectiveSubtaskStatus = (subtask, dueDate) => {
   if (!subtask) return 'IN_PROGRESS';
   if (subtask.status === 'TRANSFERRED' || subtask.status === 'APPROVED') return subtask.status;
@@ -610,32 +786,110 @@ const getEffectiveTaskStatus = (task) => {
   return 'IN_PROGRESS';
 };
 
+
+// ===== HỒ SƠ SCAN CỦA ĐƠN HÀNG: các mục giấy tờ, "step" = từ bước nào thì cần có =====
+const ORDER_DOC_SLOTS = [
+  { key: 'phieuCV', label: 'Phiếu đề nghị (CV)', short: 'PhieuCV', step: 0 },
+  { key: 'donHang', label: 'Đơn hàng', short: 'DonHang', step: 0 },
+  { key: 'tmtk', label: 'Thư mời tham khảo (TMTK)', short: 'TMTK', step: 1 },
+  { key: 'baoGia', label: 'Báo giá nhà cung cấp', short: 'BaoGia', step: 2 },
+  { key: 'duToan', label: 'Dự toán', short: 'DuToan', step: 2 },
+  { key: 'qdPheDuyet', label: 'QĐ phê duyệt', short: 'QD', step: 3 },
+  { key: 'tmcg', label: 'Thư mời chào giá', short: 'TMCG', step: 4 },
+  { key: 'qdLcNcc', label: 'QĐ lựa chọn NCC', short: 'QDLCNCC', step: 6 },
+  { key: 'hopDong', label: 'Hợp đồng', short: 'HopDong', step: 7 },
+  { key: 'bbGiaoNhan', label: 'Biên bản giao nhận', short: 'BBGiaoNhan', step: 8 },
+  { key: 'quyetToan', label: 'Hồ sơ quyết toán', short: 'QuyetToan', step: 9 }
+];
+
+const ORDER_PROGRESS_LABELS = ['TMTK', 'Dự toán', 'QĐ', 'Thư mời', 'Mở thầu', 'QĐ LC NCC', 'Hợp đồng', 'Giao hàng', 'Quyết toán'];
+
+const ORDER_NEXT_STEP = {
+  NEW: 'Lập thư mời tham khảo (TMTK)',
+  TMTK: 'Tổng hợp báo giá, lập dự toán',
+  ESTIMATED: 'Trình duyệt Quyết định phê duyệt',
+  DECISION_MADE: 'Phát hành Thư mời chào giá',
+  INVITED: 'Mở thầu / chào giá',
+  OPENED: 'Ra QĐ lựa chọn nhà cung cấp',
+  SUPPLIER_SELECTED: 'Ký hợp đồng',
+  CONTRACTED: 'Theo dõi giao hàng'
+};
+
+const safeFileName = (s) => String(s || '').replace(/[\\/:*?"<>|#%&{}$!'@+`=]+/g, '-').replace(/\s+/g, ' ').trim().slice(0, 80);
+
+const AUDIT_FIELD_LABELS = {
+  orderNumber: 'Số đơn hàng', cvNumber: 'Số CV', cvDate: 'Ngày CV', orderDate: 'Ngày đơn hàng', deliveryDate: 'Hạn giao hàng',
+  tmtkDate: 'Ngày TMTK', tmtkExpiryDate: 'Hết hạn TMTK', estimateDate: 'Ngày dự toán', decisionNumber: 'Số QĐ',
+  decisionDate: 'Ngày QĐ', rounds: 'Đợt chào giá / hợp đồng', docs: 'Hồ sơ scan', code: 'Số HĐ', name: 'Tên',
+  partner: 'Nhà cung cấp', totalValue: 'Giá trị', vatRate: 'Thuế VAT', signedAt: 'Ngày ký', expiresAt: 'Ngày hết hạn',
+  imports: 'Đợt nhập hàng', settlement: 'Quyết toán', appendices: 'Phụ lục', assignedTo: 'Người phụ trách',
+  title: 'Tiêu đề', description: 'Nội dung', dueDate: 'Hạn hoàn thành', startDate: 'Ngày bắt đầu',
+  subtasks: 'Người thực hiện / tiến độ', remindAt: 'Giờ nhắc', note: 'Ghi chú', driveUrl: 'Link file', fileName: 'Tên file',
+  phone: 'Điện thoại', email: 'Email', address: 'Địa chỉ', taxCode: 'Mã số thuế'
+};
+const AUDIT_SKIP_FIELDS = ['history', 'updatedAt', 'createdAt'];
+const AUDIT_ACTION_LABELS = { create: 'Tạo mới', update: 'Sửa', delete: 'Xoá (vào thùng rác)', restore: 'Khôi phục', take: 'Lấy số', set_last: 'Chốt số cuối', password: 'Đổi mật khẩu', import: 'Khôi phục từ file sao lưu', migrate: 'Chuyển dữ liệu' };
+const AUDIT_KIND_LABELS = { order: 'Đơn hàng', contract: 'Hợp đồng', supplier: 'NCC', task: 'Công việc', user: 'Tài khoản', number: 'Cấp số', system: 'Hệ thống' };
+
+const recordLabel = (kind, d) => {
+  if (!d) return '';
+  if (kind === 'order') return `Đơn hàng ${d.orderNumber || '(chưa có số)'}${d.cvNumber ? ' • CV ' + d.cvNumber : ''}`;
+  if (kind === 'contract') return `Hợp đồng ${formatContractCode(d.code) || ''}${d.partner ? ' • ' + d.partner : ''}`;
+  if (kind === 'supplier') return `NCC ${d.name || d.companyName || ''}`;
+  if (kind === 'task') return `Công việc: ${d.title || ''}`;
+  return d.title || d.name || d.id || '';
+};
+
+const auditValueText = (v) => {
+  if (v === null || v === undefined || v === '') return '(trống)';
+  if (typeof v === 'object') return Array.isArray(v) ? `${v.length} mục` : '(nhiều thông tin)';
+  const t = String(v);
+  return t.length > 60 ? t.slice(0, 60) + '…' : t;
+};
+
+const auditChanges = (before, after) => {
+  if (!before || !after) return [];
+  const keys = Array.from(new Set([...Object.keys(before), ...Object.keys(after)])).filter(k => !AUDIT_SKIP_FIELDS.includes(k));
+  return keys
+    .filter(k => stableStringify(before[k]) !== stableStringify(after[k]))
+    .map(k => ({ field: AUDIT_FIELD_LABELS[k] || k, from: auditValueText(before[k]), to: auditValueText(after[k]) }));
+};
+
 // --- MAIN APPLICATION ---
 export default function App() {
-  // Load & Save Users to localStorage
-  const [users, setUsers] = useState(() => {
+  // ===================================================================
+  // PHIÊN ĐĂNG NHẬP — máy chủ cấp "phiên" (token). Mật khẩu KHÔNG còn lưu trong trình duyệt.
+  // ===================================================================
+  const SESSION_KEY = 'smart_vattu_session_v2';
+  const [session, setSession] = useState(() => {
     try {
-      const saved = localStorage.getItem('qlhd_users_v1');
-      if (saved) return JSON.parse(saved);
-    } catch (e) {}
-    return [
-      { id: 'admin-1', username: 'admin', password: '123', fullName: 'Quản trị viên Hệ thống', role: 'ADMIN' },
-      { id: 'user-1', username: 'nhanvien1', password: '123', fullName: 'Nguyễn Văn A (Vật tư)', role: 'STAFF' }
-    ];
-  });
-
-  // Authentication State (Require Login)
-  const [currentUser, setCurrentUser] = useState(() => {
-    try {
-      const savedSession = localStorage.getItem('smart_vattu_session_v1');
-      if (savedSession) return JSON.parse(savedSession);
+      const s = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+      if (s && s.token && s.user) return s;
     } catch (e) {}
     return null;
   });
+  const currentUser = session?.user || null;
 
+  // Xoá các dữ liệu cũ của phiên bản trước còn lưu trong trình duyệt (có cả mật khẩu dạng chữ thường)
+  useEffect(() => {
+    try {
+      ['qlhd_users_v1', 'smart_vattu_session_v1', 'qlhd_contracts_v1', 'qlhd_suppliers_v1', 'qlhd_orders_v1',
+        'qlhd_tasks_v1', 'qlhd_notifications_v1', 'smart_vattu_gdrive_webhook_v1'].forEach(k => localStorage.removeItem(k));
+    } catch (e) {}
+  }, []);
+
+  useEffect(() => {
+    try {
+      if (session) localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+      else localStorage.removeItem(SESSION_KEY);
+    } catch (e) {}
+  }, [session]);
+
+  const [users, setUsers] = useState([]);
   const [loginForm, setLoginForm] = useState({ username: '', password: '' });
   const [loginShowPass, setLoginShowPass] = useState(false);
   const [loginError, setLoginError] = useState('');
+  const [loginBusy, setLoginBusy] = useState(false);
   const [nowClock, setNowClock] = useState(() => new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }));
 
   // Cập nhật đồng hồ thời gian thực mỗi 15 giây
@@ -647,222 +901,270 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
 
-  // Đồng bộ tự động currentUser khi danh sách users thay đổi (đổi tên, phân quyền, đổi MK)
-  useEffect(() => {
-    if (!currentUser) return;
-    const fresh = users.find(u => u.id === currentUser.id);
-    if (fresh && (
-      fresh.fullName !== currentUser.fullName ||
-      fresh.role !== currentUser.role ||
-      fresh.username !== currentUser.username ||
-      fresh.password !== currentUser.password
-    )) {
-      setCurrentUser(fresh);
-    }
-  }, [users, currentUser]);
-
   const formatCurrency = (val) => {
     const num = Number(val) || 0;
     return num.toLocaleString('vi-VN') + ' ₫';
   };
 
-  // Load & Save Contracts to localStorage
-  const [contracts, setContracts] = useState(() => {
-    try {
-      const saved = localStorage.getItem('qlhd_contracts_v1');
-      if (saved) return JSON.parse(saved);
-    } catch (e) {}
-    return [];
-  });
-
-  // Load & Save Suppliers (Danh sách NCC) to localStorage
-  const [suppliers, setSuppliers] = useState(() => {
-    try {
-      const saved = localStorage.getItem('qlhd_suppliers_v1');
-      if (saved) return JSON.parse(saved);
-    } catch (e) {}
-    return [];
-  });
-
-  // Load & Save Orders to localStorage
-  const [orders, setOrders] = useState(() => {
-    try {
-      const saved = localStorage.getItem('qlhd_orders_v1');
-      if (saved) return JSON.parse(saved);
-    } catch (e) {}
-    return [];
-  });
-
-  // Load & Save Tasks & Notifications to localStorage
-  const [tasks, setTasks] = useState(() => {
-    try {
-      const saved = localStorage.getItem('qlhd_tasks_v1');
-      if (saved) return JSON.parse(saved);
-    } catch (e) {}
-    return [];
-  });
-
-  const [notifications, setNotifications] = useState(() => {
-    try {
-      const saved = localStorage.getItem('qlhd_notifications_v1');
-      if (saved) return JSON.parse(saved);
-    } catch (e) {}
-    return [];
-  });
+  // Dữ liệu chỉ nằm trong bộ nhớ khi đang mở web (không lưu lại trên máy dùng chung)
+  const [contracts, setContracts] = useState([]);
+  const [suppliers, setSuppliers] = useState([]);
+  const [orders, setOrders] = useState([]);
+  const [tasks, setTasks] = useState([]);
+  const [notifications, setNotifications] = useState([]);
+  const [weeklyReports, setWeeklyReports] = useState([]);
+  const [appConfig, setAppConfig] = useState({ driveScriptUrl: '' });
+  const [weekKey, setWeekKey] = useState('');
 
   const [cloudReady, setCloudReady] = useState(false);
-  const [cloudSyncStatus, setCloudSyncStatus] = useState(SUPABASE_CFG.enabled ? 'syncing' : 'offline');
+  const [cloudSyncStatus, setCloudSyncStatus] = useState('syncing');
   const [cloudErrorDetail, setCloudErrorDetail] = useState('');
 
-  // Tải & đồng bộ dữ liệu từ Supabase khi khởi động và định kỳ mỗi 15 giây
-  useEffect(() => {
-    if (!SUPABASE_CFG.enabled) {
-      setCloudReady(true);
-      setCloudSyncStatus('offline');
-      return;
-    }
+  // ===================================================================
+  // ĐỒNG BỘ THEO TỪNG DÒNG: chỉ gửi đúng mục vừa thêm/sửa/xoá, không ghi đè cả danh sách
+  // ===================================================================
+  const KINDS = ['contract', 'supplier', 'order', 'task', 'notification', 'weekly_report'];
+  const settersByKind = {
+    contract: setContracts, supplier: setSuppliers, order: setOrders,
+    task: setTasks, notification: setNotifications, weekly_report: setWeeklyReports
+  };
+  const stateRef = useRef({});
+  stateRef.current = {
+    contract: contracts, supplier: suppliers, order: orders,
+    task: tasks, notification: notifications, weekly_report: weeklyReports
+  };
+  // Bản đã khớp với máy chủ của từng mục (để biết mục nào vừa đổi)
+  const syncedRef = useRef(null);
+  if (!syncedRef.current) syncedRef.current = Object.fromEntries(KINDS.map(k => [k, new Map()]));
+  const sinceRef = useRef(null);
+  const tokenRef = useRef(null);
+  tokenRef.current = session?.token || null;
+  const cloudReadyRef = useRef(false);
+  const pushTimerRef = useRef(null);
+  const pushingRef = useRef(false);
+  const pushAgainRef = useRef(false);
+  const pullingRef = useRef(null);
 
-    let isMounted = true;
-    const syncAllFromCloud = async (isInitial = false) => {
-      try {
-        const [rUsers, rContracts, rSuppliers, rOrders, rTasks, rNotifs] = await Promise.all([
-          fetchCloudStore('qlhd_users_v1'),
-          fetchCloudStore('qlhd_contracts_v1'),
-          fetchCloudStore('qlhd_suppliers_v1'),
-          fetchCloudStore('qlhd_orders_v1'),
-          fetchCloudStore('qlhd_tasks_v1'),
-          fetchCloudStore('qlhd_notifications_v1')
-        ]);
+  const resetSyncState = () => {
+    KINDS.forEach(k => { syncedRef.current[k] = new Map(); });
+    sinceRef.current = null;
+  };
 
-        if (!isMounted) return;
+  const clearAllData = () => {
+    resetSyncState();
+    KINDS.forEach(k => { stateRef.current[k] = []; settersByKind[k]([]); });
+    setUsers([]);
+  };
 
-        const results = [rUsers, rContracts, rSuppliers, rOrders, rTasks, rNotifs];
-        const firstOk = results.find(r => r && r.ok);
-        if (firstOk) {
-          setCloudSyncStatus('connected');
-          setCloudErrorDetail('');
-        } else {
-          const firstErr = results.find(r => r && !r.ok);
-          setCloudSyncStatus('error');
-          setCloudErrorDetail(
-            firstErr?.status === 404 || (firstErr?.reason || '').includes('app_store')
-              ? 'Chưa tạo bảng app_store (404) - Hãy chạy SQL tạo bảng trên Supabase'
-              : firstErr?.status === 401 || firstErr?.status === 403
-              ? `Sai khóa API hoặc bị chặn quyền RLS (${firstErr.status}): ${firstErr?.reason || ''}`
-              : `Lỗi Supabase (${firstErr?.status || 'Network'}): ${firstErr?.reason || 'Không kết nối được'}`
-          );
+  const handleSessionExpired = () => {
+    cloudReadyRef.current = false;
+    setSession(null);
+    clearAllData();
+    setLoginError('Phiên đăng nhập đã hết hạn hoặc tài khoản đã đổi mật khẩu. Vui lòng đăng nhập lại.');
+  };
+
+  const applyServerRecords = (records, full) => {
+    const byKind = Object.fromEntries(KINDS.map(k => [k, []]));
+    (records || []).forEach(r => { if (byKind[r.kind]) byKind[r.kind].push(r); });
+    const merged = {};
+    KINDS.forEach(kind => {
+      const synced = syncedRef.current[kind];
+      const current = stateRef.current[kind] || [];
+      const recs = byKind[kind];
+      if (full) {
+        const arr = [];
+        recs.forEach(r => {
+          if (r.deleted || !r.data) return;
+          synced.set(r.id, stableStringify(r.data));
+          arr.push(r.data);
+        });
+        stateRef.current[kind] = arr;
+        settersByKind[kind](arr);
+        merged[kind] = arr;
+        return;
+      }
+      if (recs.length === 0) { merged[kind] = current; return; }
+      const arr = [...current];
+      const idx = new Map(arr.map((it, i) => [it?.id, i]));
+      const newOnes = [];
+      let changed = false;
+      recs.forEach(r => {
+        const localIdx = idx.get(r.id);
+        const local = localIdx !== undefined ? arr[localIdx] : undefined;
+        const syncedStr = synced.get(r.id);
+        // Mục đang sửa dở trên máy này (chưa gửi xong) thì giữ nguyên bản trên máy
+        const localDirty = local !== undefined ? stableStringify(local) !== syncedStr : syncedStr !== undefined;
+        if (localDirty) return;
+        if (r.deleted || !r.data) {
+          synced.delete(r.id);
+          if (localIdx !== undefined) { arr[localIdx] = null; changed = true; }
           return;
         }
+        const s = stableStringify(r.data);
+        if (s === syncedStr) return;
+        synced.set(r.id, s);
+        if (localIdx !== undefined) arr[localIdx] = r.data;
+        else newOnes.push(r.data);
+        changed = true;
+      });
+      if (!changed) { merged[kind] = current; return; }
+      const next = [...newOnes, ...arr.filter(Boolean)];
+      stateRef.current[kind] = next;
+      settersByKind[kind](next);
+      merged[kind] = next;
+    });
+    return merged;
+  };
 
-        if (rUsers.ok) {
-          if (Array.isArray(rUsers.value) && rUsers.value.length > 0) setUsers(rUsers.value);
-          else if (isInitial && rUsers.value === undefined) pushCloudStore('qlhd_users_v1', users);
+  // Tải các thay đổi mới nhất từ máy chủ (full = tải lại toàn bộ)
+  const pullNow = async (full = false) => {
+    if (!tokenRef.current) return null;
+    if (pullingRef.current) return pullingRef.current;
+    const job = (async () => {
+      try {
+        const res = await rpcCall('sv_pull', { p_token: tokenRef.current, p_since: full ? null : sinceRef.current });
+        if (full) resetSyncState();
+        const merged = applyServerRecords(res.records, full);
+        sinceRef.current = res.serverTime;
+        setUsers(Array.isArray(res.users) ? res.users : []);
+        setAppConfig(res.config || {});
+        setWeekKey(res.weekKey || '');
+        if (res.me) {
+          setSession(prev => (prev && stableStringify(prev.user) !== stableStringify(res.me)) ? { ...prev, user: res.me } : prev);
         }
-
-        if (rContracts.ok) {
-          if (Array.isArray(rContracts.value)) setContracts(rContracts.value);
-          else if (isInitial && rContracts.value === undefined && contracts.length > 0) pushCloudStore('qlhd_contracts_v1', contracts);
-        }
-
-        if (rSuppliers.ok) {
-          if (Array.isArray(rSuppliers.value)) setSuppliers(rSuppliers.value);
-          else if (isInitial && rSuppliers.value === undefined && suppliers.length > 0) pushCloudStore('qlhd_suppliers_v1', suppliers);
-        }
-
-        if (rOrders.ok) {
-          if (Array.isArray(rOrders.value)) setOrders(rOrders.value);
-          else if (isInitial && rOrders.value === undefined && orders.length > 0) pushCloudStore('qlhd_orders_v1', orders);
-        }
-
-        if (rTasks.ok) {
-          if (Array.isArray(rTasks.value)) setTasks(rTasks.value);
-          else if (isInitial && rTasks.value === undefined && tasks.length > 0) pushCloudStore('qlhd_tasks_v1', tasks);
-        }
-
-        if (rNotifs.ok) {
-          if (Array.isArray(rNotifs.value)) setNotifications(rNotifs.value);
-          else if (isInitial && rNotifs.value === undefined && notifications.length > 0) pushCloudStore('qlhd_notifications_v1', notifications);
-        }
-
-        // Tự động chụp bản sao lưu hàng ngày lên Supabase Cloud (lưu giữ 14 ngày gần nhất)
-        if (isInitial) {
-          const todayKey = getToday();
-          const finalUsers = (rUsers.ok && Array.isArray(rUsers.value) && rUsers.value.length > 0) ? rUsers.value : users;
-          const finalContracts = (rContracts.ok && Array.isArray(rContracts.value)) ? rContracts.value : contracts;
-          const finalSuppliers = (rSuppliers.ok && Array.isArray(rSuppliers.value)) ? rSuppliers.value : suppliers;
-          const finalOrders = (rOrders.ok && Array.isArray(rOrders.value)) ? rOrders.value : orders;
-          const finalTasks = (rTasks.ok && Array.isArray(rTasks.value)) ? rTasks.value : tasks;
-          const finalNotifs = (rNotifs.ok && Array.isArray(rNotifs.value)) ? rNotifs.value : notifications;
-
-          const snapRes = await fetchCloudStore('qlhd_auto_backups_v1');
-          const existingSnaps = (snapRes.ok && Array.isArray(snapRes.value)) ? snapRes.value : [];
-          const hasTodaySnap = existingSnaps.some(s => s.date === todayKey);
-
-          if (!hasTodaySnap && (finalContracts.length > 0 || finalOrders.length > 0 || finalTasks.length > 0 || finalUsers.length > 0)) {
-            const newSnap = {
-              date: todayKey,
-              createdAt: new Date().toLocaleString('vi-VN'),
-              summary: `${finalContracts.length} HĐ • ${finalSuppliers.length} NCC • ${finalOrders.length} ĐH • ${finalTasks.length} Việc`,
-              data: {
-                users: finalUsers,
-                contracts: finalContracts,
-                suppliers: finalSuppliers,
-                orders: finalOrders,
-                tasks: finalTasks,
-                notifications: finalNotifs
-              }
-            };
-            const nextSnaps = [newSnap, ...existingSnaps].slice(0, 14);
-            await pushCloudStore('qlhd_auto_backups_v1', nextSnaps);
-          }
-        }
+        setCloudSyncStatus('connected');
+        setCloudErrorDetail('');
+        return merged;
+      } catch (e) {
+        if (e.message === 'AUTH_REQUIRED') handleSessionExpired();
+        else { setCloudSyncStatus('error'); setCloudErrorDetail(errText(e)); }
+        throw e;
       } finally {
-        if (isMounted && isInitial) setCloudReady(true);
+        pullingRef.current = null;
+      }
+    })();
+    pullingRef.current = job;
+    return job;
+  };
+
+  const revertLocal = (kind, id) => {
+    const s = syncedRef.current[kind].get(id);
+    settersByKind[kind](prev => {
+      const exists = prev.some(it => it?.id === id);
+      let next;
+      if (s === undefined) next = prev.filter(it => it?.id !== id);
+      else if (exists) next = prev.map(it => (it?.id === id ? JSON.parse(s) : it));
+      else next = [JSON.parse(s), ...prev];
+      stateRef.current[kind] = next;
+      return next;
+    });
+  };
+
+  // Gửi các mục vừa thay đổi lên máy chủ
+  const flushPush = async () => {
+    if (!tokenRef.current || !cloudReadyRef.current) return;
+    if (pushingRef.current) { pushAgainRef.current = true; return; }
+    const changes = [];
+    const pendingStr = {};
+    KINDS.forEach(kind => {
+      const synced = syncedRef.current[kind];
+      const arr = stateRef.current[kind] || [];
+      const seen = new Set();
+      arr.forEach(it => {
+        if (!it || !it.id) return;
+        seen.add(it.id);
+        const s = stableStringify(it);
+        if (synced.get(it.id) !== s) {
+          changes.push({ kind, id: it.id, op: 'upsert', data: it });
+          pendingStr[`${kind}|${it.id}`] = s;
+        }
+      });
+      synced.forEach((_, id) => { if (!seen.has(id)) changes.push({ kind, id, op: 'delete' }); });
+    });
+    if (changes.length === 0) return;
+    pushingRef.current = true;
+    setCloudSyncStatus('syncing');
+    try {
+      const res = await rpcCall('sv_push', { p_token: tokenRef.current, p_changes: changes });
+      const errors = [];
+      (res.results || []).forEach(r => {
+        const synced = syncedRef.current[r.kind];
+        if (!synced) return;
+        const ch = changes.find(c => c.kind === r.kind && c.id === r.id);
+        if (r.ok) {
+          if (ch?.op === 'delete') synced.delete(r.id);
+          else synced.set(r.id, pendingStr[`${r.kind}|${r.id}`]);
+        } else {
+          errors.push(r.message || 'Lỗi lưu dữ liệu');
+          revertLocal(r.kind, r.id);
+        }
+      });
+      setCloudSyncStatus('connected');
+      setCloudErrorDetail('');
+      if (errors.length > 0) {
+        showToast(`Không lưu được: ${errors[0]}${errors.length > 1 ? ` (và ${errors.length - 1} lỗi khác)` : ''}`, 'error');
+      }
+    } catch (e) {
+      if (e.message === 'AUTH_REQUIRED') handleSessionExpired();
+      else {
+        // Mất mạng: giữ nguyên thay đổi trên máy, tự gửi lại ở lần đồng bộ sau
+        setCloudSyncStatus('error');
+        setCloudErrorDetail(`${errText(e)} — thay đổi sẽ tự gửi lại khi có mạng.`);
+      }
+    } finally {
+      pushingRef.current = false;
+      if (pushAgainRef.current) { pushAgainRef.current = false; schedulePush(); }
+    }
+  };
+
+  const schedulePush = () => {
+    if (pushTimerRef.current) clearTimeout(pushTimerRef.current);
+    pushTimerRef.current = setTimeout(() => { pushTimerRef.current = null; flushPush(); }, 400);
+  };
+
+  // Mỗi khi dữ liệu trên máy thay đổi -> gửi phần thay đổi
+  useEffect(() => {
+    if (cloudReady) schedulePush();
+  }, [contracts, suppliers, orders, tasks, notifications, weeklyReports, cloudReady]);
+
+  // Đăng nhập xong: tải toàn bộ dữ liệu, sau đó cứ 15 giây lấy phần thay đổi
+  useEffect(() => {
+    cloudReadyRef.current = false;
+    setCloudReady(false);
+    if (!session?.token) return;
+    let alive = true;
+    const initialLoad = () => pullNow(true).then(() => {
+      if (!alive) return;
+      cloudReadyRef.current = true;
+      setCloudReady(true);
+    }).catch(() => {});
+    setCloudSyncStatus('syncing');
+    initialLoad();
+    const timer = setInterval(() => {
+      if (!cloudReadyRef.current) { initialLoad(); return; }
+      pullNow(false).catch(() => {});
+      flushPush();
+    }, 15000);
+    const onFocus = () => { if (cloudReadyRef.current) pullNow(false).catch(() => {}); };
+    window.addEventListener('focus', onFocus);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [session?.token]);
+
+  // Cảnh báo khi đóng tab lúc còn thay đổi chưa gửi
+  useEffect(() => {
+    const onBeforeUnload = (e) => {
+      if (pushTimerRef.current || pushingRef.current) {
+        e.preventDefault();
+        e.returnValue = '';
       }
     };
-
-    syncAllFromCloud(true);
-    const intervalId = setInterval(() => syncAllFromCloud(false), 15000);
-    return () => {
-      isMounted = false;
-      clearInterval(intervalId);
-    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, []);
-
-  useEffect(() => {
-    try { localStorage.setItem('qlhd_contracts_v1', JSON.stringify(contracts)); } catch (e) {}
-    if (cloudReady && SUPABASE_CFG.enabled) {
-      pushCloudStore('qlhd_contracts_v1', contracts).then(ok => { if (ok) setCloudSyncStatus('connected'); });
-    }
-  }, [contracts, cloudReady]);
-
-  useEffect(() => {
-    try { localStorage.setItem('qlhd_suppliers_v1', JSON.stringify(suppliers)); } catch (e) {}
-    if (cloudReady && SUPABASE_CFG.enabled) {
-      pushCloudStore('qlhd_suppliers_v1', suppliers).then(ok => { if (ok) setCloudSyncStatus('connected'); });
-    }
-  }, [suppliers, cloudReady]);
-
-  useEffect(() => {
-    try { localStorage.setItem('qlhd_orders_v1', JSON.stringify(orders)); } catch (e) {}
-    if (cloudReady && SUPABASE_CFG.enabled) {
-      pushCloudStore('qlhd_orders_v1', orders).then(ok => { if (ok) setCloudSyncStatus('connected'); });
-    }
-  }, [orders, cloudReady]);
-
-  useEffect(() => {
-    try { localStorage.setItem('qlhd_tasks_v1', JSON.stringify(tasks)); } catch (e) {}
-    if (cloudReady && SUPABASE_CFG.enabled) {
-      pushCloudStore('qlhd_tasks_v1', tasks).then(ok => { if (ok) setCloudSyncStatus('connected'); });
-    }
-  }, [tasks, cloudReady]);
-
-  useEffect(() => {
-    try { localStorage.setItem('qlhd_notifications_v1', JSON.stringify(notifications)); } catch (e) {}
-    if (cloudReady && SUPABASE_CFG.enabled) {
-      pushCloudStore('qlhd_notifications_v1', notifications);
-    }
-  }, [notifications, cloudReady]);
 
   // Navigation & Filtering State
   const [view, setView] = useState('dashboard');
@@ -920,7 +1222,6 @@ export default function App() {
     paymentDateText: `Ngày..... tháng ..... năm ${new Date().getFullYear()}`
   });
   const [userModal, setUserModal] = useState({ open: false, data: null });
-  const [visiblePasswords, setVisiblePasswords] = useState({});
   const [modalShowPassword, setModalShowPassword] = useState(false);
   const [passwordModal, setPasswordModal] = useState({
     open: false,
@@ -972,70 +1273,147 @@ export default function App() {
 
   // Backup State & Ref (Chỉ dành cho ADMIN)
   const backupFileInputRef = useRef(null);
-  const [backupModal, setBackupModal] = useState({ open: false, snapshots: [], loading: false });
-  const [driveWebhookUrl, setDriveWebhookUrl] = useState(() => {
-    try {
-      return localStorage.getItem('smart_vattu_gdrive_webhook_v1') || '';
-    } catch (e) {
-      return '';
-    }
-  });
+  const [backupModal, setBackupModal] = useState({ open: false, loading: false, settings: null, urlInput: '', secretVisible: false });
+  const [registryModal, setRegistryModal] = useState({ open: false, type: 'QD', year: new Date().getFullYear(), loading: false, info: null, baselineInput: '' });
+  const numberingBusyRef = useRef(false);
+  // Hộp cấp số: hiện số gần nhất + ngày của nó, chọn ngày cho số mới rồi mới cấp
+  const [numberModal, setNumberModal] = useState({ open: false, type: 'QD', label: '', date: '', loadedYear: null, loading: false, latest: null, currentValue: '', busy: false, error: '' });
+  const numberApplyRef = useRef({ applyNumber: null, applyDate: null });
   const [drivePushing, setDrivePushing] = useState(false);
+
+  const [trashFilter, setTrashFilter] = useState('ALL');
+  const [trashState, setTrashState] = useState({ loading: false, items: [] });
+  const [auditModal, setAuditModal] = useState({ open: false, title: '', kind: null, id: null, loading: false, items: [] });
+  const [docUploading, setDocUploading] = useState({});
+  const [docsOpenId, setDocsOpenId] = useState(null);
+  const [weeklyDraft, setWeeklyDraft] = useState(null);
+  const [weeklyFilter, setWeeklyFilter] = useState('ALL');
+  const [directiveEdit, setDirectiveEdit] = useState({ key: null, text: '' });
+
+  // ===================================================================
+  // ĐIỀU HƯỚNG GIỐNG WEBSITE THÔNG THƯỜNG: nút Back của trình duyệt/điện thoại lùi về màn hình trước
+  // ===================================================================
+  const resetAllFilters = () => {
+    setStatusFilter('ALL');
+    setSearchQuery('');
+    setCurrentPage(1);
+    setOrderSearchQuery('');
+    setOrderStageFilter('ALL');
+    setOrderDateFrom('');
+    setOrderDateTo('');
+    setTaskStatusFilter('ALL');
+    setTaskSearchQuery('');
+    setTaskTab('ALL');
+    setSupplierSearch('');
+    setTrashFilter('ALL');
+  };
+
+  const closeAllOverlays = () => {
+    setNotifOpen(false);
+    setConfirmDialog(null);
+    setOrderModal(prev => (prev.open ? { open: false, data: null, errors: {} } : prev));
+    setContractModal(prev => (prev.open ? { open: false, data: null } : prev));
+    setTaskModal(prev => (prev.open ? { open: false, data: null } : prev));
+    setSubtaskUpdateModal(prev => (prev.open ? { open: false, taskId: null, subtask: null } : prev));
+    setReviewModal(prev => (prev.open ? { ...prev, open: false } : prev));
+    setTransferModal(prev => (prev.open ? { ...prev, open: false } : prev));
+    setSupplierModal(prev => (prev.open ? { open: false, data: null } : prev));
+    setAppendixModal(prev => (prev.open ? { open: false, data: null } : prev));
+    setImportModal(prev => (prev.open ? { open: false, data: null } : prev));
+    setSettlementModal(prev => (prev.open ? { open: false, data: null } : prev));
+    setUserModal(prev => (prev.open ? { open: false, data: null } : prev));
+    setRegistryModal(prev => (prev.open ? { ...prev, open: false } : prev));
+    setBackupModal(prev => (prev.open ? { ...prev, open: false } : prev));
+    setAuditModal(prev => (prev.open ? { ...prev, open: false } : prev));
+  };
+
+  const navRef = useRef(null);
+  const popNavRef = useRef(false);
+  const navDepthRef = useRef(0);
+
+  useEffect(() => {
+    const st = { __sv: true, view, c: activeContractId || null, o: activeOrderId || null, t: activeTaskId || null };
+    navRef.current = st;
+    if (popNavRef.current) { popNavRef.current = false; return; }
+    const cur = window.history.state;
+    if (cur && cur.__sv && cur.view === st.view && cur.c === st.c && cur.o === st.o && cur.t === st.t) return;
+    if (!cur || !cur.__sv) { window.history.replaceState(st, ''); return; }
+    window.history.pushState(st, '');
+    navDepthRef.current += 1;
+  }, [view, activeContractId, activeOrderId, activeTaskId]);
+
+  useEffect(() => {
+    const onPop = (e) => {
+      const s = e.state;
+      if (!s || !s.__sv) return;
+      navDepthRef.current = Math.max(0, navDepthRef.current - 1);
+      closeAllOverlays();
+      resetAllFilters();
+      const cur = navRef.current || {};
+      if (cur.view === s.view && cur.c === s.c && cur.o === s.o && cur.t === s.t) return;
+      popNavRef.current = true;
+      setView(s.view);
+      setActiveContractId(s.c);
+      setActiveOrderId(s.o);
+      setActiveTaskId(s.t);
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  // Nút "Quay lại" trong web: lùi 1 bước như nút Back; nếu không có bước trước thì về danh sách
+  const goBack = (fallbackView) => {
+    if (navDepthRef.current > 0 && window.history.state?.__sv) {
+      window.history.back();
+      return;
+    }
+    resetAllFilters();
+    setActiveContractId(null);
+    setActiveOrderId(null);
+    setActiveTaskId(null);
+    setView(fallbackView);
+  };
+
+  // Bấm mục ở menu: luôn xoá sạch tìm kiếm / bộ lọc
+  const goMenu = (nextView) => {
+    resetAllFilters();
+    setActiveContractId(null);
+    setActiveOrderId(null);
+    setActiveTaskId(null);
+    if (nextView === 'list') setContractSubTab('CONTRACTS');
+    setView(nextView);
+  };
 
   const showToast = (message, type = 'success') => {
     setToast({ message, type });
     setTimeout(() => setToast(null), 3200);
   };
 
-  useEffect(() => {
-    try {
-      localStorage.setItem('qlhd_users_v1', JSON.stringify(users));
-    } catch (e) {}
-    if (cloudReady && SUPABASE_CFG.enabled) {
-      pushCloudStore('qlhd_users_v1', users).then(ok => setCloudSyncStatus(ok ? 'connected' : 'error'));
-    }
-  }, [users, cloudReady]);
-
-  useEffect(() => {
-    try {
-      if (currentUser) {
-        localStorage.setItem('smart_vattu_session_v1', JSON.stringify(currentUser));
-      } else {
-        localStorage.removeItem('smart_vattu_session_v1');
-      }
-    } catch (e) {}
-  }, [currentUser]);
-
-  // --- SAO LƯU & KHÔI PHỤC DỮ LIỆU THỦ CÔNG + TỰ ĐỘNG (CHỈ DÀNH CHO ADMIN) ---
-  const handleManualBackup = () => {
-    if (currentUser?.role !== 'ADMIN') return;
-    const backupPayload = {
-      app: 'SMART_VATTU_QLVTCS',
-      version: '1.0',
-      exportedAt: new Date().toISOString(),
-      exportedBy: currentUser?.fullName || 'Admin',
-      data: {
-        users,
-        contracts,
-        suppliers,
-        orders,
-        tasks,
-        notifications
-      }
-    };
-    const jsonStr = JSON.stringify(backupPayload, null, 2);
-    const blob = new Blob([jsonStr], { type: 'application/json;charset=utf-8' });
+  // --- SAO LƯU & KHÔI PHỤC DỮ LIỆU (CHỈ ADMIN) ---
+  const downloadJsonFile = (obj, fileName) => {
+    const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json;charset=utf-8' });
     const url = URL.createObjectURL(blob);
-    const now = new Date();
-    const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}h${String(now.getMinutes()).padStart(2, '0')}`;
     const a = document.createElement('a');
     a.href = url;
-    a.download = `SMART_VATTU_Backup_${stamp}.json`;
+    a.download = fileName;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    showToast('Đã tải file sao lưu dữ liệu (.json) về máy tính!');
+  };
+
+  const handleManualBackup = async (silent = false) => {
+    if (currentUser?.role !== 'ADMIN') return;
+    try {
+      const payload = await rpcCall('sv_export', { p_token: tokenRef.current });
+      const now = new Date();
+      const stamp = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}_${pad2(now.getHours())}h${pad2(now.getMinutes())}`;
+      downloadJsonFile(payload, `SMART_VATTU_Backup_${stamp}.json`);
+      try { localStorage.setItem('smart_vattu_last_auto_dl', getToday()); } catch (e) {}
+      if (!silent) showToast('Đã tải file sao lưu toàn bộ dữ liệu (.json) về máy tính!');
+    } catch (e) {
+      showToast(`Không tải được bản sao lưu: ${errText(e)}`, 'error');
+    }
   };
 
   const handleRestoreBackupFile = (e) => {
@@ -1043,119 +1421,89 @@ export default function App() {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-
     const reader = new FileReader();
     reader.onload = (ev) => {
+      let parsed;
       try {
-        const parsed = JSON.parse(ev.target?.result || '{}');
-        const d = parsed.data || parsed;
-        if (!Array.isArray(d.users) && !Array.isArray(d.contracts) && !Array.isArray(d.orders) && !Array.isArray(d.tasks)) {
-          showToast('File không đúng định dạng sao lưu của SMART VẬT TƯ!', 'error');
-          return;
-        }
-        setConfirmDialog({
-          title: 'Xác nhận khôi phục dữ liệu',
-          message: `Bạn có chắc muốn khôi phục dữ liệu từ file "${file.name}"? Toàn bộ dữ liệu hiện tại sẽ được thay thế bằng bản sao lưu này và đồng bộ lên Supabase Cloud.`,
-          onConfirm: () => {
-            if (Array.isArray(d.users) && d.users.length > 0) setUsers(d.users);
-            if (Array.isArray(d.contracts)) setContracts(d.contracts);
-            if (Array.isArray(d.suppliers)) setSuppliers(d.suppliers);
-            if (Array.isArray(d.orders)) setOrders(d.orders);
-            if (Array.isArray(d.tasks)) setTasks(d.tasks);
-            if (Array.isArray(d.notifications)) setNotifications(d.notifications);
-            setConfirmDialog(null);
-            setBackupModal({ open: false, snapshots: [], loading: false });
-            showToast('Khôi phục dữ liệu thành công và đã đồng bộ lên Cloud!');
-          }
-        });
+        parsed = JSON.parse(ev.target?.result || '{}');
       } catch (err) {
         showToast('Không thể đọc file sao lưu (lỗi cú pháp JSON)!', 'error');
+        return;
       }
+      const looksValid = parsed && (Array.isArray(parsed.records) || parsed.data || Array.isArray(parsed.orders) || Array.isArray(parsed.contracts));
+      if (!looksValid) {
+        showToast('File không đúng định dạng sao lưu của SMART VẬT TƯ!', 'error');
+        return;
+      }
+      setConfirmDialog({
+        title: 'Xác nhận khôi phục dữ liệu',
+        message: `Khôi phục dữ liệu từ file "${file.name}"? Toàn bộ đơn hàng, hợp đồng, NCC, công việc hiện tại sẽ được chuyển vào Thùng rác (vẫn lấy lại được trong 30 ngày) và thay bằng dữ liệu trong file.`,
+        onConfirm: async () => {
+          setConfirmDialog(null);
+          try {
+            await flushPush();
+            const res = await rpcCall('sv_import', { p_token: tokenRef.current, p_payload: parsed });
+            await pullNow(true);
+            setBackupModal(prev => ({ ...prev, open: false }));
+            const w = (res.warnings || []).length;
+            showToast(`Đã khôi phục ${res.records} mục từ file sao lưu${w ? ` (có ${w} số bị trùng, xem Nhật ký)` : ''}!`);
+          } catch (err) {
+            showToast(`Khôi phục thất bại: ${errText(err)}`, 'error');
+          }
+        }
+      });
     };
     reader.readAsText(file);
   };
 
   const openAutoBackupManager = async () => {
     if (currentUser?.role !== 'ADMIN') return;
-    setBackupModal({ open: true, snapshots: [], loading: true });
-    const res = await fetchCloudStore('qlhd_auto_backups_v1');
-    const list = (res.ok && Array.isArray(res.value)) ? res.value : [];
-    setBackupModal({ open: true, snapshots: list, loading: false });
-  };
-
-  const handleCreateSnapshotNow = async () => {
-    if (currentUser?.role !== 'ADMIN') return;
-    const todayKey = getToday();
-    const res = await fetchCloudStore('qlhd_auto_backups_v1');
-    const existing = (res.ok && Array.isArray(res.value)) ? res.value : [];
-    const newSnap = {
-      date: todayKey,
-      createdAt: new Date().toLocaleString('vi-VN'),
-      summary: `${contracts.length} HĐ • ${suppliers.length} NCC • ${orders.length} ĐH • ${tasks.length} Việc`,
-      data: { users, contracts, suppliers, orders, tasks, notifications }
-    };
-    const filtered = existing.filter(s => s.date !== todayKey);
-    const nextList = [newSnap, ...filtered].slice(0, 14);
-    const ok = await pushCloudStore('qlhd_auto_backups_v1', nextList);
-    if (ok) {
-      setBackupModal({ open: true, snapshots: nextList, loading: false });
-      showToast('Đã chụp bản sao lưu hôm nay lên Supabase Cloud!');
-    } else {
-      showToast('Lỗi khi lưu bản sao lưu lên Cloud!', 'error');
+    setBackupModal({ open: true, loading: true, settings: null, urlInput: '', secretVisible: false });
+    try {
+      const st = await rpcCall('sv_settings_get', { p_token: tokenRef.current });
+      setBackupModal({ open: true, loading: false, settings: st, urlInput: st.driveScriptUrl || '', secretVisible: false });
+    } catch (e) {
+      setBackupModal({ open: true, loading: false, settings: null, urlInput: '', secretVisible: false });
+      showToast(errText(e), 'error');
     }
   };
 
-  const handleSaveDriveWebhook = (val) => {
-    setDriveWebhookUrl(val);
+  const handleSaveDriveScriptUrl = async () => {
+    const url = (backupModal.urlInput || '').trim();
+    if (url && !/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec$/.test(url)) {
+      showToast('Link chưa đúng. Link Apps Script phải có dạng https://script.google.com/macros/s/.../exec', 'error');
+      return;
+    }
     try {
-      localStorage.setItem('smart_vattu_gdrive_webhook_v1', val);
-    } catch (e) {}
+      await rpcCall('sv_settings_set', { p_token: tokenRef.current, p_key: 'drive_script_url', p_value: url });
+      if (url) await callDriveScript(url, { action: 'ping', token: tokenRef.current });
+      await pullNow(false);
+      setBackupModal(prev => ({ ...prev, settings: { ...(prev.settings || {}), driveScriptUrl: url } }));
+      showToast(url ? 'Đã kết nối Google Drive thành công!' : 'Đã gỡ kết nối Google Drive.');
+    } catch (e) {
+      showToast(`Đã lưu link nhưng chưa kết nối được Google Drive: ${errText(e)}`, 'error');
+    }
   };
 
-  const handlePushToGoogleDriveNow = async () => {
+  const handleDriveBackupNow = async () => {
     if (currentUser?.role !== 'ADMIN') return;
-    if (!driveWebhookUrl.trim()) {
-      showToast('Vui lòng dán đường dẫn Google Apps Script Web App trước!', 'error');
+    const url = appConfig.driveScriptUrl;
+    if (!url) {
+      showToast('Chưa kết nối Google Drive. Dán link Apps Script trước.', 'error');
       return;
     }
     setDrivePushing(true);
-    const now = new Date();
-    const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}h${String(now.getMinutes()).padStart(2, '0')}`;
-    const fileName = `SMART_VATTU_DriveBackup_${stamp}.json`;
-    const payload = {
-      app: 'SMART_VATTU_QLVTCS',
-      version: '1.0',
-      exportedAt: now.toISOString(),
-      exportedBy: currentUser?.fullName || 'Admin',
-      data: { users, contracts, suppliers, orders, tasks, notifications }
-    };
-    const res = await pushGoogleDriveBackup(driveWebhookUrl, fileName, payload);
-    setDrivePushing(false);
-    if (res.ok) {
-      try { localStorage.setItem('smart_vattu_last_gdrive_sync', getToday()); } catch (e) {}
-      showToast(`Đã gửi bản sao lưu "${fileName}" lên Google Drive!`);
-    } else {
-      showToast(res.reason || 'Không thể gửi lên Google Drive!', 'error');
+    try {
+      const res = await callDriveScript(url, { action: 'backupNow', token: tokenRef.current });
+      showToast(`Đã lưu bản sao lưu "${res.fileName || ''}" lên Google Drive!`);
+      const st = await rpcCall('sv_settings_get', { p_token: tokenRef.current });
+      setBackupModal(prev => ({ ...prev, settings: st }));
+    } catch (e) {
+      showToast(`Sao lưu lên Drive thất bại: ${errText(e)}`, 'error');
+    } finally {
+      setDrivePushing(false);
     }
   };
-
-  // Tự động đẩy bản sao lưu lên Google Drive mỗi ngày nếu Admin đã gắn link Apps Script hợp lệ
-  useEffect(() => {
-    const cleanUrl = driveWebhookUrl.trim();
-    if (currentUser?.role !== 'ADMIN' || !cloudReady || !cleanUrl.startsWith('https://script.google.com/')) return;
-    try {
-      const lastDriveSync = localStorage.getItem('smart_vattu_last_gdrive_sync');
-      const today = getToday();
-      if (lastDriveSync !== today && (contracts.length > 0 || orders.length > 0 || tasks.length > 0)) {
-        localStorage.setItem('smart_vattu_last_gdrive_sync', today);
-        pushGoogleDriveBackup(cleanUrl, `SMART_VATTU_AutoDrive_${today}.json`, {
-          app: 'SMART_VATTU_QLVTCS',
-          exportedAt: new Date().toISOString(),
-          data: { users, contracts, suppliers, orders, tasks, notifications }
-        });
-      }
-    } catch (e) {}
-  }, [currentUser, cloudReady, driveWebhookUrl]);
 
   // Tự động tải file .json dự phòng về máy Admin định kỳ mỗi 7 ngày
   useEffect(() => {
@@ -1165,36 +1513,48 @@ export default function App() {
       const today = getToday();
       if (!lastAutoDownload || diffDays(today, lastAutoDownload) >= 7) {
         if (contracts.length > 0 || orders.length > 0 || tasks.length > 0) {
-          localStorage.setItem('smart_vattu_last_auto_dl', today);
-          handleManualBackup();
+          handleManualBackup(true).then(() => showToast('Đã tự tải bản sao lưu định kỳ 7 ngày về máy.', 'info'));
         }
       }
     } catch (e) {}
-  }, [currentUser, cloudReady]);
+  }, [currentUser?.id, cloudReady]);
 
-  const handleLoginSubmit = (e) => {
+  const handleLoginSubmit = async (e) => {
     e.preventDefault();
-    const uName = loginForm.username.trim().toLowerCase();
-    const uPass = loginForm.password;
-    const matched = users.find(u => u.username.toLowerCase() === uName && u.password === uPass);
-    if (!matched) {
-      setLoginError('Tên đăng nhập hoặc mật khẩu không chính xác!');
+    if (loginBusy) return;
+    const uName = loginForm.username.trim();
+    if (!uName || !loginForm.password) {
+      setLoginError('Vui lòng nhập tên đăng nhập và mật khẩu!');
       return;
     }
+    setLoginBusy(true);
     setLoginError('');
-    setCurrentUser(matched);
-    setLoginForm({ username: '', password: '' });
-    showToast(`Chào mừng ${matched.fullName} đến với SMART VẬT TƯ!`);
+    try {
+      const res = await rpcCall('sv_login', { p_username: uName, p_password: loginForm.password });
+      clearAllData();
+      setSession({ token: res.token, user: res.user });
+      setLoginForm({ username: '', password: '' });
+      showToast(`Chào mừng ${res.user.fullName} đến với SMART VẬT TƯ!`);
+    } catch (err) {
+      setLoginError(errText(err));
+    } finally {
+      setLoginBusy(false);
+    }
   };
 
-  const handleLogout = () => {
-    setCurrentUser(null);
+  const handleLogout = async () => {
+    const token = session?.token;
+    try { await flushPush(); } catch (e) {}
+    cloudReadyRef.current = false;
+    setSession(null);
+    clearAllData();
     setView('dashboard');
+    if (token) rpcCall('sv_logout', { p_token: token }).catch(() => {});
     showToast('Đã đăng xuất khỏi hệ thống!', 'info');
   };
 
   // --- PUSH NOTIFICATION & SYSTEM NOTIFICATION ---
-  const triggerNotification = (targetUserIds, title, body, taskId = null) => {
+  const triggerNotification = (targetUserIds, title, body, taskId = null, options = {}) => {
     const now = new Date().toLocaleString('vi-VN');
     const newItems = targetUserIds.map(uid => ({
       id: 'notif-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
@@ -1202,10 +1562,14 @@ export default function App() {
       title,
       body,
       taskId,
+      reminderKey: options.reminderKey || '',
       read: false,
       createdAt: now
     }));
     setNotifications(prev => [...newItems, ...prev]);
+
+    // Chỉ bật thông báo trình duyệt khi người nhận là chính người đang đăng nhập trên máy này
+    if (!targetUserIds.includes(currentUser?.id)) return;
 
     try {
       if ('Notification' in window) {
@@ -1232,11 +1596,68 @@ export default function App() {
   );
 
   // --- TASK HANDLERS ---
-  const handleCreateTask = (formData) => {
+  const requestBrowserNotifyPermission = () => {
+    try {
+      if ('Notification' in window && Notification.permission === 'default') {
+        Notification.requestPermission();
+      }
+    } catch (e) {}
+  };
+
+  const handleSaveTask = (formData) => {
+    if (formData.startDate && formData.dueDate && diffDays(formData.dueDate, formData.startDate) < 0) {
+      showToast('Hạn hoàn thành phải sau hoặc bằng ngày bắt đầu!', 'error');
+      return;
+    }
+    const remindAt = (formData.remindAt || '').trim();
+    const remindRepeat = remindAt ? (formData.remindRepeat || 'NONE') : 'NONE';
+    if (remindAt && Number.isNaN(new Date(remindAt).getTime())) {
+      showToast('Thời điểm nhắc nhở không hợp lệ!', 'error');
+      return;
+    }
+
+    // Sửa công việc đã có (chỉ sửa nội dung, thời hạn, nhắc nhở — không đổi người thực hiện)
+    if (formData.id) {
+      const nowStr = new Date().toLocaleString('vi-VN');
+      setTasks(prev => prev.map(t => {
+        if (t.id !== formData.id) return t;
+        const changes = [];
+        if (t.title !== formData.title) changes.push('tiêu đề');
+        if ((t.description || '') !== (formData.description || '')) changes.push('nội dung');
+        if (t.startDate !== formData.startDate || t.dueDate !== formData.dueDate) changes.push(`thời hạn → ${formatDate(formData.dueDate)}`);
+        if ((t.remindAt || '') !== remindAt || (t.remindRepeat || 'NONE') !== remindRepeat) {
+          changes.push(remindAt ? `nhắc nhở → ${formatDateTime(remindAt)} (${REMIND_REPEAT_LABELS[remindRepeat]})` : 'bỏ nhắc nhở');
+        }
+        return {
+          ...t,
+          title: formData.title,
+          description: formData.description,
+          startDate: formData.startDate,
+          dueDate: formData.dueDate,
+          remindAt,
+          remindRepeat,
+          history: [
+            {
+              id: 'h-' + Date.now(),
+              at: nowStr,
+              actor: currentUser.fullName,
+              action: `Sửa công việc${changes.length ? `: ${changes.join(', ')}` : ''}`
+            },
+            ...(t.history || [])
+          ]
+        };
+      }));
+      if (remindAt) requestBrowserNotifyPermission();
+      setTaskModal({ open: false, data: null });
+      showToast('Đã cập nhật công việc!');
+      return;
+    }
+
     if (!formData.assigneeIds || formData.assigneeIds.length === 0) {
       showToast('Vui lòng chọn ít nhất 1 nhân viên để giao việc!', 'error');
       return;
     }
+    const isSelf = formData.assigneeIds.length === 1 && formData.assigneeIds[0] === currentUser.id;
     const nowStr = new Date().toLocaleString('vi-VN');
     const subtasks = formData.assigneeIds.map(uid => {
       const u = users.find(item => item.id === uid);
@@ -1263,32 +1684,113 @@ export default function App() {
       createdBy: currentUser.id,
       createdByName: currentUser.fullName,
       createdAt: nowStr,
+      selfAssigned: isSelf,
+      remindAt,
+      remindRepeat,
       subtasks,
       history: [
         {
           id: 'hist-' + Date.now(),
           at: nowStr,
           actor: currentUser.fullName,
-          action: `Giao việc cho ${subtasks.map(s => s.assigneeName).join(', ')}`
+          action: isSelf
+            ? `Tự đặt công việc / nhắc nhở cho bản thân${remindAt ? ` (nhắc lúc ${formatDateTime(remindAt)}${remindRepeat !== 'NONE' ? `, ${REMIND_REPEAT_LABELS[remindRepeat].toLowerCase()}` : ''})` : ''}`
+            : `Giao việc cho ${subtasks.map(s => s.assigneeName).join(', ')}`
         }
       ]
     };
 
     setTasks(prev => [newTask, ...prev]);
-    triggerNotification(
-      formData.assigneeIds,
-      'Bạn có công việc mới được giao',
-      `"${formData.title}" (Hạn hoàn thành: ${formatDate(formData.dueDate)})`,
-      newTask.id
-    );
+    // Chỉ gửi thông báo "việc mới được giao" cho người khác, không tự báo cho chính mình
+    const otherAssignees = formData.assigneeIds.filter(uid => uid !== currentUser.id);
+    if (otherAssignees.length > 0) {
+      triggerNotification(
+        otherAssignees,
+        'Bạn có công việc mới được giao',
+        `"${formData.title}" (Hạn hoàn thành: ${formatDate(formData.dueDate)})`,
+        newTask.id
+      );
+    }
+    if (remindAt) requestBrowserNotifyPermission();
     setTaskModal({ open: false, data: null });
-    showToast('Đã giao việc và gửi thông báo tới nhân viên!');
+    showToast(isSelf
+      ? (remindAt ? `Đã tạo việc cá nhân, sẽ nhắc lúc ${formatDateTime(remindAt)}!` : 'Đã tạo việc cá nhân!')
+      : 'Đã giao việc và gửi thông báo tới nhân viên!');
+  };
+
+  // Mở form tạo việc mới (nhân viên: mặc định tự giao cho mình)
+  const openNewTaskModal = (forSelf = false) => {
+    const isAdmin = currentUser?.role === 'ADMIN';
+    setTaskModal({
+      open: true,
+      data: {
+        title: '',
+        description: '',
+        startDate: getToday(),
+        dueDate: getToday(),
+        remindAt: '',
+        remindRepeat: 'NONE',
+        assigneeIds: (!isAdmin || forSelf) ? [currentUser?.id].filter(Boolean) : []
+      }
+    });
+  };
+
+  const openEditTaskModal = (task) => {
+    setTaskModal({
+      open: true,
+      data: {
+        id: task.id,
+        title: task.title || '',
+        description: task.description || '',
+        startDate: task.startDate || getToday(),
+        dueDate: task.dueDate || getToday(),
+        remindAt: task.remindAt || '',
+        remindRepeat: task.remindRepeat || 'NONE',
+        assigneeIds: (task.subtasks || []).filter(s => s.status !== 'TRANSFERRED').map(s => s.assigneeId)
+      }
+    });
+  };
+
+  // Quyền sửa/xóa: Admin sửa/xóa mọi việc; nhân viên sửa/xóa việc do chính mình tạo
+  const canManageTask = (task) => {
+    if (!task || !currentUser) return false;
+    return currentUser.role === 'ADMIN' || task.createdBy === currentUser.id;
+  };
+
+  const handleDeleteTask = (task) => {
+    if (!canManageTask(task)) return;
+    setConfirmDialog({
+      title: 'Xóa công việc',
+      message: `Xoá công việc "${task.title}"? Công việc sẽ vào Thùng rác và lấy lại được trong 30 ngày.`,
+      onConfirm: () => {
+        setTasks(prev => prev.filter(t => t.id !== task.id));
+        setActiveTaskId(null);
+        setConfirmDialog(null);
+        showToast('Đã xóa công việc!', 'info');
+      }
+    });
+  };
+
+  // Mở lại việc cá nhân đã đánh dấu hoàn thành
+  const handleReopenSelfTask = (taskId, subtask) => {
+    const nowStr = new Date().toLocaleString('vi-VN');
+    setTasks(prev => prev.map(t => {
+      if (t.id !== taskId) return t;
+      return {
+        ...t,
+        subtasks: t.subtasks.map(st => st.id === subtask.id ? { ...st, status: 'IN_PROGRESS', completedDate: '', updatedAt: nowStr } : st),
+        history: [{ id: 'h-' + Date.now(), at: nowStr, actor: currentUser.fullName, action: 'Mở lại công việc cá nhân' }, ...(t.history || [])]
+      };
+    }));
+    showToast('Đã mở lại công việc!', 'info');
   };
 
   const handleSaveSubtaskProgress = (taskId, subtaskData, submitForApproval = false) => {
     const nowStr = new Date().toLocaleString('vi-VN');
     const targetTask = tasks.find(t => t.id === taskId);
-    const nextStatus = submitForApproval ? 'PENDING_APPROVAL' : 'IN_PROGRESS';
+    // Việc tự giao: tự xác nhận hoàn thành, không cần chờ quản lý duyệt
+    const selfTask = isSelfTask(targetTask);
+    const nextStatus = submitForApproval ? (selfTask ? 'APPROVED' : 'PENDING_APPROVAL') : 'IN_PROGRESS';
     const nextCompletedDate = subtaskData.completedDate || (submitForApproval ? getToday() : '');
 
     setTasks(prev => prev.map(t => {
@@ -1310,7 +1812,9 @@ export default function App() {
             at: nowStr,
             actor: currentUser.fullName,
             action: submitForApproval
-              ? `Gửi kết quả hoàn thành để chờ duyệt (Ngày hoàn thành: ${formatDate(nextCompletedDate)})`
+              ? (selfTask
+                  ? `Tự xác nhận hoàn thành (Ngày hoàn thành: ${formatDate(nextCompletedDate)})`
+                  : `Gửi kết quả hoàn thành để chờ duyệt (Ngày hoàn thành: ${formatDate(nextCompletedDate)})`)
               : `Cập nhật tiến độ thực hiện${nextCompletedDate ? ` (Ngày hoàn thành: ${formatDate(nextCompletedDate)})` : ''}`
           },
           ...t.history
@@ -1318,7 +1822,9 @@ export default function App() {
       };
     }));
 
-    if (submitForApproval && targetTask) {
+    if (submitForApproval && selfTask) {
+      showToast('Đã đánh dấu hoàn thành công việc cá nhân!');
+    } else if (submitForApproval && targetTask) {
       const adminIds = Array.from(new Set([targetTask.createdBy, ...users.filter(u => u.role === 'ADMIN').map(u => u.id)]));
       triggerNotification(
         adminIds,
@@ -1437,16 +1943,133 @@ export default function App() {
   };
 
   // --- TASK METRICS & FILTERING ---
+  // Admin thấy tất cả; nhân viên chỉ thấy việc mình được giao hoặc tự tạo
+  const visibleTasks = useMemo(() => {
+    if (!currentUser) return [];
+    if (currentUser.role === 'ADMIN') return tasks;
+    return tasks.filter(t =>
+      t.createdBy === currentUser.id ||
+      (t.subtasks || []).some(st => st.assigneeId === currentUser.id)
+    );
+  }, [tasks, currentUser]);
+
+  // Danh sách việc của tôi còn đang mở, sắp xếp theo mốc nhắc / hạn gần nhất (hiển thị ở Tổng quan)
+  const myUpcomingTasks = useMemo(() => {
+    if (!currentUser) return [];
+    return tasks
+      .filter(t => (t.subtasks || []).some(st =>
+        st.assigneeId === currentUser.id && st.status !== 'TRANSFERRED' && st.status !== 'APPROVED'
+      ))
+      .map(t => {
+        const remindTs = t.remindAt ? new Date(t.remindAt).getTime() : NaN;
+        const dueTs = t.dueDate ? new Date(t.dueDate + 'T23:59').getTime() : NaN;
+        const sortTs = Math.min(Number.isNaN(remindTs) ? Infinity : remindTs, Number.isNaN(dueTs) ? Infinity : dueTs);
+        return { task: t, sortTs };
+      })
+      .sort((a, b) => a.sortTs - b.sortTs)
+      .map(x => x.task);
+  }, [tasks, currentUser]);
+
+  // --- BỘ MÁY NHẮC NHỞ TỰ ĐỘNG ---
+  // Kiểm tra mỗi 30 giây: (1) đến giờ nhắc do người dùng đặt, (2) còn 1 ngày / đúng ngày hạn hoàn thành.
+  // Chỉ chạy khi web đang mở trên trình duyệt. Mỗi mốc chỉ nhắc 1 lần (đánh dấu bằng reminderKey).
+  const tasksRef = useRef(tasks);
+  const notificationsRef = useRef(notifications);
+  useEffect(() => { tasksRef.current = tasks; }, [tasks]);
+  useEffect(() => { notificationsRef.current = notifications; }, [notifications]);
+
+  useEffect(() => {
+    if (!currentUser || !cloudReady) return;
+    const FIRED_KEY = 'smart_vattu_fired_reminders_v1';
+
+    const checkReminders = () => {
+      const now = new Date();
+      const today = getToday();
+      let firedLocal = {};
+      try { firedLocal = JSON.parse(localStorage.getItem(FIRED_KEY) || '{}') || {}; } catch (e) {}
+      const existingKeys = new Set(
+        (notificationsRef.current || [])
+          .filter(n => n.userId === currentUser.id && n.reminderKey)
+          .map(n => n.reminderKey)
+      );
+      const toFire = [];
+      const taskPatches = {};
+
+      (tasksRef.current || []).forEach(t => {
+        const mySub = (t.subtasks || []).find(st => st.assigneeId === currentUser.id && st.status !== 'TRANSFERRED');
+        if (!mySub || mySub.status === 'APPROVED') return;
+
+        // (1) Mốc nhắc do người dùng tự đặt
+        if (t.remindAt) {
+          const at = new Date(t.remindAt);
+          if (!Number.isNaN(at.getTime()) && at <= now) {
+            const key = `${t.id}|remind|${t.remindAt}|${currentUser.id}`;
+            if (!existingKeys.has(key) && !firedLocal[key]) {
+              firedLocal[key] = Date.now();
+              toFire.push({
+                key,
+                taskId: t.id,
+                title: '⏰ Nhắc việc',
+                body: `"${t.title}" — Hạn hoàn thành: ${formatDate(t.dueDate)}`
+              });
+            }
+            // Nhắc lặp lại: dời mốc nhắc sang chu kỳ kế tiếp
+            if (t.remindRepeat && t.remindRepeat !== 'NONE') {
+              let next = at;
+              let guard = 0;
+              while (next <= now && guard < 500) { next = addRepeatInterval(next, t.remindRepeat); guard++; }
+              taskPatches[t.id] = { remindAt: toLocalDateTimeInput(next) };
+            }
+          }
+        }
+
+        // (2) Nhắc theo hạn hoàn thành: trước 1 ngày và đúng ngày hạn
+        if (t.dueDate) {
+          const left = diffDays(t.dueDate, today);
+          if (left === 0 || left === 1) {
+            const key = `${t.id}|due|${today}|${currentUser.id}`;
+            if (!existingKeys.has(key) && !firedLocal[key]) {
+              firedLocal[key] = Date.now();
+              toFire.push({
+                key,
+                taskId: t.id,
+                title: left === 0 ? '🚨 Hôm nay là hạn hoàn thành' : '📅 Ngày mai đến hạn',
+                body: `"${t.title}" — Hạn: ${formatDate(t.dueDate)}`
+              });
+            }
+          }
+        }
+      });
+
+      // Dọn các mốc đã nhắc quá 60 ngày để localStorage không phình to
+      const cutoff = Date.now() - 60 * 24 * 3600 * 1000;
+      Object.keys(firedLocal).forEach(k => { if (firedLocal[k] < cutoff) delete firedLocal[k]; });
+      try { localStorage.setItem(FIRED_KEY, JSON.stringify(firedLocal)); } catch (e) {}
+
+      toFire.forEach(f => triggerNotification([currentUser.id], f.title, f.body, f.taskId, { reminderKey: f.key }));
+      if (toFire.length > 0) {
+        showToast(toFire.length === 1 ? `${toFire[0].title}: ${toFire[0].body}` : `Bạn có ${toFire.length} nhắc nhở công việc mới!`, 'info');
+      }
+      if (Object.keys(taskPatches).length > 0) {
+        setTasks(prev => prev.map(t => taskPatches[t.id] ? { ...t, ...taskPatches[t.id] } : t));
+      }
+    };
+
+    checkReminders();
+    const timer = setInterval(checkReminders, 30000);
+    return () => clearInterval(timer);
+  }, [currentUser?.id, cloudReady]);
+
   const taskStats = useMemo(() => {
     const res = {
-      ALL: tasks.length,
+      ALL: visibleTasks.length,
       IN_PROGRESS: 0,
       PENDING_APPROVAL: 0,
       REVISION_REQUESTED: 0,
       OVERDUE: 0,
       COMPLETED: 0
     };
-    tasks.forEach(t => {
+    visibleTasks.forEach(t => {
       const st = getEffectiveTaskStatus(t);
       if (st === 'IN_PROGRESS' || st === 'REVISION_REQUESTED') {
         res.IN_PROGRESS++;
@@ -1456,13 +2079,21 @@ export default function App() {
       }
     });
     return res;
-  }, [tasks]);
+  }, [visibleTasks]);
+
+  const selfTaskCount = useMemo(
+    () => visibleTasks.filter(t => isSelfTask(t) && t.createdBy === currentUser?.id).length,
+    [visibleTasks, currentUser]
+  );
 
   const filteredTasks = useMemo(() => {
-    return tasks.filter(t => {
-      if (currentUser?.role !== 'ADMIN' || taskTab === 'MY_TASKS') {
+    return visibleTasks.filter(t => {
+      if (taskTab === 'MY_TASKS') {
+        // Việc người khác giao cho tôi (không tính việc tự đặt)
         const isAssigned = (t.subtasks || []).some(st => st.assigneeId === currentUser?.id);
-        if (!isAssigned) return false;
+        if (!isAssigned || isSelfTask(t)) return false;
+      } else if (taskTab === 'SELF') {
+        if (!(isSelfTask(t) && t.createdBy === currentUser?.id)) return false;
       }
       const st = getEffectiveTaskStatus(t);
       if (taskStatusFilter !== 'ALL') {
@@ -1478,9 +2109,9 @@ export default function App() {
       }
       return true;
     });
-  }, [tasks, currentUser, taskTab, taskStatusFilter, taskSearchQuery]);
+  }, [visibleTasks, currentUser, taskTab, taskStatusFilter, taskSearchQuery]);
 
-  const activeTask = useMemo(() => tasks.find(t => t.id === activeTaskId), [tasks, activeTaskId]);
+  const activeTask = useMemo(() => visibleTasks.find(t => t.id === activeTaskId), [visibleTasks, activeTaskId]);
 
   // --- COMPUTED METRICS ---
   const visibleContracts = useMemo(() => {
@@ -1598,8 +2229,149 @@ export default function App() {
     return order.createdBy === currentUser.id;
   };
 
+  // --- CẤP SỐ TỰ ĐỘNG (QĐ PHÊ DUYỆT & THƯ MỜI CHÀO GIÁ) — cấp trên máy chủ, không bao giờ trùng ---
+  const loadNumberLatest = async (type, year) => {
+    setNumberModal(prev => ({ ...prev, loading: true, error: '', loadedYear: year }));
+    try {
+      await pullNow(false).catch(() => {});
+      const info = await rpcCall('sv_number_info', { p_token: tokenRef.current, p_series: type, p_year: year });
+      setNumberModal(prev => {
+        if (prev.loadedYear !== year) return prev;
+        const latest = info.latest || null;
+        // Mặc định ngày của số mới = ngày của số gần nhất (người dùng chưa tự chọn ngày)
+        const date = prev.dateTouched ? prev.date : ((latest && latest.date) || prev.fallbackDate || getToday());
+        return { ...prev, loading: false, latest, date };
+      });
+    } catch (e) {
+      setNumberModal(prev => ({ ...prev, loading: false, error: errText(e) }));
+    }
+  };
+
+  // opts: { label, date, currentValue, applyNumber(text), applyDate(date) }
+  const openTakeNumber = (type, opts) => {
+    const fallbackDate = opts.date || getToday();
+    const year = yearOfDate(fallbackDate);
+    numberApplyRef.current = { applyNumber: opts.applyNumber, applyDate: opts.applyDate };
+    setNumberModal({ open: true, type, label: opts.label || DOC_SERIES[type].short, date: '', fallbackDate, dateTouched: false, loadedYear: year, loading: true, latest: null, currentValue: opts.currentValue || '', busy: false, error: '' });
+    loadNumberLatest(type, year);
+  };
+
+  const changeNumberDate = (date) => {
+    setNumberModal(prev => ({ ...prev, date, dateTouched: true }));
+    if (!date) return;
+    const year = yearOfDate(date);
+    if (year !== numberModal.loadedYear) loadNumberLatest(numberModal.type, year);
+  };
+
+  const confirmTakeNumber = async () => {
+    const { type, date } = numberModal;
+    if (!date) { setNumberModal(prev => ({ ...prev, error: 'Chọn ngày cho số mới trước đã.' })); return; }
+    if (numberingBusyRef.current) return;
+    numberingBusyRef.current = true;
+    setNumberModal(prev => ({ ...prev, busy: true, error: '' }));
+    try {
+      const res = await rpcCall('sv_number_next', { p_token: tokenRef.current, p_series: type, p_date: date });
+      const { applyNumber, applyDate } = numberApplyRef.current;
+      if (applyNumber) applyNumber(res.text);
+      if (applyDate) applyDate(date);
+      setNumberModal(prev => ({ ...prev, open: false, busy: false }));
+      showToast(`Đã cấp số ${res.n} ngày ${formatDate(date)}. Nhớ bấm Lưu đơn hàng.`);
+    } catch (e) {
+      setNumberModal(prev => ({ ...prev, busy: false, error: `Không cấp được số: ${errText(e)}` }));
+    } finally {
+      numberingBusyRef.current = false;
+    }
+  };
+
+  const loadRegistryInfo = async (type, year) => {
+    setRegistryModal(prev => ({ ...prev, type, year, loading: true }));
+    try {
+      await pullNow(false).catch(() => {});
+      const info = await rpcCall('sv_number_info', { p_token: tokenRef.current, p_series: type, p_year: year });
+      setRegistryModal(prev => ({ ...prev, type, year, loading: false, info, baselineInput: String(info.lastNo || ''), baselineDate: info.lastDate || '' }));
+    } catch (e) {
+      setRegistryModal(prev => ({ ...prev, loading: false }));
+      showToast(errText(e), 'error');
+    }
+  };
+
+  const openNumberRegistry = (type = 'QD') => {
+    const year = new Date().getFullYear();
+    setRegistryModal({ open: true, type, year, loading: true, info: null, baselineInput: '' });
+    loadRegistryInfo(type, year);
+  };
+
+  const handleSaveBaseline = async () => {
+    if (currentUser?.role !== 'ADMIN') return;
+    const { type, year, baselineInput, baselineDate } = registryModal;
+    const val = parseInt(String(baselineInput).trim() || '0', 10);
+    if (!Number.isFinite(val) || val < 0) { showToast('Số chốt không hợp lệ!', 'error'); return; }
+    if (baselineDate && yearOfDate(baselineDate) !== Number(year)) { showToast(`Ngày của số chốt phải nằm trong năm ${year}!`, 'error'); return; }
+    try {
+      await rpcCall('sv_number_set_last', { p_token: tokenRef.current, p_series: type, p_year: year, p_last: val, p_date: baselineDate || null });
+      showToast(`Đã chốt: ${DOC_SERIES[type].label} năm ${year} — số tiếp theo sẽ là ${val + 1} (nếu chưa có số lớn hơn).`);
+      loadRegistryInfo(type, year);
+    } catch (e) {
+      showToast(errText(e), 'error');
+    }
+  };
+
+  // --- KIỂM TRA TRÙNG TRÊN DỮ LIỆU MỚI NHẤT CỦA TOÀN HỆ THỐNG ---
+  // Lấy thay đổi mới nhất từ máy chủ ngay lúc bấm Lưu. Máy chủ cũng tự chặn trùng lần nữa khi ghi.
+  const savingRef = useRef(false);
+  const fetchLatestForDupCheck = async () => {
+    try {
+      const merged = await pullNow(false);
+      return {
+        orders: merged?.order || stateRef.current.order,
+        contracts: merged?.contract || stateRef.current.contract,
+        freshOrders: false,
+        freshContracts: false
+      };
+    } catch (e) {
+      showToast('Không tải được dữ liệu mới nhất — đang kiểm tra trùng trên dữ liệu đã có trong máy.', 'info');
+      return { orders, contracts, freshOrders: false, freshContracts: false };
+    }
+  };
+
   // --- CRUD HANDLERS: CONTRACT ---
-  const handleSaveContract = (formData) => {
+  const handleSaveContract = async (formData) => {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    try {
+      const latest = await fetchLatestForDupCheck();
+      const checkCode = formatContractCode(formData.code);
+      const codeKey = normalizeDocNo(checkCode);
+      if (codeKey) {
+        const dupContract = latest.contracts.find(c => c.id !== formData.id && normalizeContractNo(c.code) === codeKey);
+        if (dupContract) {
+          const msg = `Số hợp đồng ${checkCode} đã tồn tại trên hệ thống${dupContract.partner ? ` (NCC: ${dupContract.partner})` : ''}! Không thể lưu trùng.`;
+          setContractModal(prev => ({ ...prev, codeError: msg }));
+          showToast(msg, 'error');
+          return;
+        }
+        if (formData.orderId) {
+          const dupOrder = latest.orders.find(o =>
+            o.id !== formData.orderId &&
+            getNormalizedOrderRounds(o).some(r => (r.contracts || []).some(c => c.contractNumber && normalizeContractNo(c.contractNumber) === codeKey))
+          );
+          if (dupOrder) {
+            const msg = `Số hợp đồng ${checkCode} đã được ghi ở ${orderLabel(dupOrder)}! Không thể lưu trùng.`;
+            setContractModal(prev => ({ ...prev, codeError: msg }));
+            showToast(msg, 'error');
+            return;
+          }
+        }
+      }
+      // Lấy dữ liệu mới nhất làm nền rồi mới thêm/sửa, tránh ghi đè mất hợp đồng người khác vừa tạo
+      if (latest.freshContracts) setContracts(latest.contracts);
+      saveContractCore(formData);
+    } finally {
+      savingRef.current = false;
+    }
+  };
+
+  const saveContractCore = (formData) => {
     const assignedUser = users.find(u => u.id === formData.assignedTo);
     const vb = getVatBreakdown(formData);
     const normalizedCode = formatContractCode(formData.code);
@@ -1746,7 +2518,7 @@ export default function App() {
   const handleDeleteContract = (id) => {
     setConfirmDialog({
       title: 'Xác nhận xóa hợp đồng',
-      message: 'Toàn bộ dữ liệu đợt nhập và hồ sơ quyết toán của hợp đồng này sẽ bị xóa vĩnh viễn. Bạn có chắc chắn?',
+      message: 'Hợp đồng (kèm các đợt nhập, hồ sơ quyết toán) sẽ được chuyển vào Thùng rác và lấy lại được trong 30 ngày. Bạn có chắc chắn?',
       onConfirm: () => {
         setContracts(prev => prev.filter(c => c.id !== id));
         if (activeContractId === id) setView('list');
@@ -1986,64 +2758,401 @@ export default function App() {
     showToast('Đã xuất file Excel thành công!');
   };
 
-  // --- USER MANAGEMENT ---
-  const handleSaveUser = (userData) => {
+  // ===================================================================
+  // THÙNG RÁC (30 NGÀY) & NHẬT KÝ THAY ĐỔI
+  // ===================================================================
+  const loadTrash = async () => {
+    setTrashState({ loading: true, items: [] });
+    try {
+      const items = await rpcCall('sv_trash_list', { p_token: tokenRef.current });
+      setTrashState({ loading: false, items: Array.isArray(items) ? items : [] });
+    } catch (e) {
+      setTrashState({ loading: false, items: [] });
+      showToast(errText(e), 'error');
+    }
+  };
+
+  useEffect(() => {
+    if (view === 'trash' && cloudReady) loadTrash();
+  }, [view, cloudReady]);
+
+  const handleRestoreFromTrash = async (item) => {
+    try {
+      await flushPush();
+      await rpcCall('sv_restore', { p_token: tokenRef.current, p_kind: item.kind, p_id: item.id });
+      await pullNow(false);
+      showToast(`Đã khôi phục: ${recordLabel(item.kind, item.data)}`);
+      loadTrash();
+    } catch (e) {
+      showToast(errText(e), 'error');
+    }
+  };
+
+  const openAuditModal = async (kind, id, title) => {
+    setAuditModal({ open: true, title, kind, id, loading: true, items: [] });
+    try {
+      const items = await rpcCall('sv_audit_list', { p_token: tokenRef.current, p_kind: kind, p_id: id, p_limit: id ? 100 : 300 });
+      setAuditModal(prev => ({ ...prev, loading: false, items: Array.isArray(items) ? items : [] }));
+    } catch (e) {
+      setAuditModal(prev => ({ ...prev, loading: false }));
+      showToast(errText(e), 'error');
+    }
+  };
+
+  // ===================================================================
+  // HỒ SƠ SCAN CỦA ĐƠN HÀNG (LƯU TRÊN GOOGLE DRIVE CỦA PHÒNG)
+  // ===================================================================
+  const getOrderOverallStep = (order) => {
+    const base = calculateOrderStage(order).step;
+    const linked = contracts.filter(c => c.orderId === order.id);
+    if (linked.length > 0 && linked.every(c => c.settlement && c.settlement.date)) return 9;
+    if (linked.some(c => (c.imports || []).length > 0)) return 8;
+    return base;
+  };
+
+  const getMissingOrderDocs = (order) => {
+    const step = getOrderOverallStep(order);
+    return ORDER_DOC_SLOTS.filter(sl => sl.step <= step && !((order.docs || {})[sl.key] || []).length);
+  };
+
+  const fileToUploadPayload = async (file) => {
+    const isImage = /^image\/(jpeg|jpg|png|webp)$/i.test(file.type || '');
+    if (isImage && typeof createImageBitmap === 'function') {
+      try {
+        const bmp = await createImageBitmap(file);
+        const scale = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(bmp.width * scale);
+        canvas.height = Math.round(bmp.height * scale);
+        canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.75);
+        return {
+          data: dataUrl.split(',')[1],
+          mimeType: 'image/jpeg',
+          name: file.name.replace(/\.[^.]+$/, '') + '.jpg',
+          size: Math.round(dataUrl.length * 0.75)
+        };
+      } catch (e) { /* ảnh lạ: gửi nguyên bản */ }
+    }
+    const dataUrl = await new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(r.result);
+      r.onerror = reject;
+      r.readAsDataURL(file);
+    });
+    return { data: String(dataUrl).split(',')[1], mimeType: file.type || 'application/octet-stream', name: file.name, size: file.size };
+  };
+
+  const handleUploadOrderDocs = async (order, slot, fileList) => {
+    const files = Array.from(fileList || []);
+    if (files.length === 0) return;
+    const url = appConfig.driveScriptUrl;
+    if (!url) {
+      showToast('Chưa kết nối Google Drive. Admin vào "Sao lưu & Khôi phục" để dán link Apps Script.', 'error');
+      return;
+    }
+    const tooBig = files.find(f => f.size > 30 * 1024 * 1024);
+    if (tooBig) {
+      showToast(`File "${tooBig.name}" lớn hơn 30 MB. Hãy scan đen trắng 150–200 dpi để file nhẹ hơn.`, 'error');
+      return;
+    }
+    const key = `${order.id}|${slot.key}`;
+    setDocUploading(prev => ({ ...prev, [key]: true }));
+    try {
+      const year = String(order.orderDate || getToday()).slice(0, 4);
+      const firstCv = splitDocNos(order.cvNumber)[0] || '';
+      const folder = `${year}/${safeFileName(order.orderNumber || 'chua-co-so')}VT${firstCv ? '_' + safeFileName(firstCv) : ''}`;
+      const added = [];
+      for (const f of files) {
+        const payload = await fileToUploadPayload(f);
+        const fileName = `${safeFileName(order.orderNumber || 'DH')}_${slot.short}_${safeFileName(payload.name)}`;
+        const res = await callDriveScript(url, {
+          action: 'upload', token: tokenRef.current, folder, fileName, mimeType: payload.mimeType, data: payload.data
+        });
+        added.push({
+          id: res.id, name: res.name || fileName, url: res.url, size: payload.size,
+          uploadedAt: new Date().toISOString(), uploadedBy: currentUser.fullName
+        });
+      }
+      setOrders(prev => prev.map(o => {
+        if (o.id !== order.id) return o;
+        const docs = { ...(o.docs || {}) };
+        docs[slot.key] = [...(docs[slot.key] || []), ...added];
+        return { ...o, docs, updatedAt: new Date().toLocaleString('vi-VN') };
+      }));
+      showToast(`Đã tải ${added.length} file lên Drive (${slot.label}).`);
+    } catch (e) {
+      showToast(`Tải file thất bại: ${errText(e)}`, 'error');
+    } finally {
+      setDocUploading(prev => { const n = { ...prev }; delete n[key]; return n; });
+    }
+  };
+
+  const handleRemoveOrderDoc = (order, slot, doc) => {
+    setConfirmDialog({
+      title: 'Gỡ file khỏi hồ sơ',
+      message: `Gỡ file "${doc.name}" khỏi mục "${slot.label}" của đơn hàng ${order.orderNumber || ''}? File vẫn còn nguyên trên Google Drive.`,
+      onConfirm: () => {
+        setOrders(prev => prev.map(o => {
+          if (o.id !== order.id) return o;
+          const docs = { ...(o.docs || {}) };
+          docs[slot.key] = (docs[slot.key] || []).filter(d => d.id !== doc.id || d.url !== doc.url);
+          return { ...o, docs };
+        }));
+        setConfirmDialog(null);
+        showToast('Đã gỡ file khỏi hồ sơ.', 'info');
+      }
+    });
+  };
+
+  // ===================================================================
+  // BÁO CÁO GIAO BAN TUẦN (xoá trắng lúc 13h00 thứ Năm hằng tuần)
+  // ===================================================================
+  const getOrderContractsInfo = (order) => {
+    const linked = contracts.filter(c => c.orderId === order.id);
+    const info = linked.map(c => {
+      const meta = getContractEffectiveMeta(c);
+      const imported = (c.imports || []).reduce((sum, imp) => sum + Number(imp.value || 0), 0);
+      const pct = meta.effectiveValue > 0 ? Math.min(100, Math.round(imported * 100 / meta.effectiveValue)) : 0;
+      const st = calculateStatus(c);
+      return {
+        id: c.id, code: formatContractCode(c.code), partner: c.partner || '', pct,
+        statusKey: st.key, statusLabel: st.label, settled: !!(c.settlement && c.settlement.date),
+        fileUrl: c.driveUrl ? normalizeDriveUrl(c.driveUrl) : ''
+      };
+    });
+    // Hợp đồng mới ghi trong đơn hàng, chưa tạo bên mục Hợp đồng
+    getNormalizedOrderRounds(order).forEach(r => (r.contracts || []).forEach(rc => {
+      if (!rc.contractNumber) return;
+      const code = formatContractCode(rc.contractNumber);
+      if (info.some(x => normalizeContractNo(x.code) === normalizeContractNo(code))) return;
+      info.push({ id: rc.id || code, code, partner: rc.partner || '', pct: 0, statusKey: 'NEW', statusLabel: 'Chưa nhập hàng', settled: false, fileUrl: '' });
+    }));
+    return info;
+  };
+
+  const orderNeedsAttention = (order) => {
+    const info = getOrderContractsInfo(order);
+    if (info.some(c => c.statusKey === 'NEED_LIQUIDATION' || c.statusKey === 'NOT_EXECUTED')) return true;
+    const linked = contracts.filter(c => c.orderId === order.id);
+    if (linked.some(c => {
+      const st = calculateStatus(c);
+      const m = /\((\d+) ngày\)/.exec(st.label || '');
+      return st.key === 'NEED_SETTLEMENT' && m && Number(m[1]) > 10;
+    })) return true;
+    if (order.deliveryDate && diffDays(getToday(), order.deliveryDate) > 0 && getOrderOverallStep(order) < 8) return true;
+    return false;
+  };
+
+  const suggestKetQua = (order) => {
+    const since = (() => { const d = new Date(); d.setDate(d.getDate() - 7); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; })();
+    const ev = [];
+    const add = (date, text) => { if (date && date >= since && date <= getToday()) ev.push([date, text]); };
+    add(order.orderDate, 'Tiếp nhận đơn hàng');
+    add(order.tmtkDate, 'Phát hành TMTK');
+    add(order.estimateDate, 'Lập dự toán');
+    add(order.decisionDate, `Có QĐ ${order.decisionNumber || ''}`.trim());
+    getNormalizedOrderRounds(order).forEach(r => {
+      add(r.invitationDate, `Phát hành TM ${r.invitationNumber || ''}`.trim());
+      add(r.openingDate, 'Mở thầu / chào giá');
+      add(r.supplierDecisionDate, `Có QĐ LC NCC ${r.supplierDecisionNumber || ''}`.trim());
+      (r.contracts || []).forEach(rc => add(rc.contractDate, `Ký HĐ ${rc.contractNumber || ''}${rc.partner ? ' với ' + rc.partner : ''}`));
+    });
+    contracts.filter(c => c.orderId === order.id).forEach(c => {
+      (c.imports || []).forEach(imp => add(imp.date, `Nhập hàng HĐ ${c.code}: ${formatNumberPlain(imp.value)} đ`));
+      if (c.settlement && c.settlement.date) add(c.settlement.date, `Giao hồ sơ quyết toán HĐ ${c.code}`);
+    });
+    ev.sort((a, b) => a[0].localeCompare(b[0]));
+    if (ev.length === 0) return `Đang ở bước: ${calculateOrderStage(order).label}`;
+    return ev.map(([d, t]) => `${formatDate(d).slice(0, 5)}: ${t}`).join('; ');
+  };
+
+  const suggestKeHoach = (order) => {
+    const st = calculateOrderStage(order);
+    const step = getOrderOverallStep(order);
+    if (step >= 9) return 'Hoàn thành, theo dõi thanh lý hợp đồng';
+    if (step === 8) return 'Theo dõi giao hàng, làm hồ sơ quyết toán';
+    if (st.key === 'INVITED') {
+      const r = getNormalizedOrderRounds(order).find(x => x.openingDate && x.openingDate >= getToday());
+      if (r) return `Mở thầu / chào giá ngày ${formatDate(r.openingDate)}`;
+    }
+    return ORDER_NEXT_STEP[st.key] || 'Theo dõi tiến độ';
+  };
+
+  const myReportId = currentUser && weekKey ? `${weekKey}|${currentUser.id}` : '';
+  const weekReports = useMemo(
+    () => weeklyReports.filter(r => r && r.weekKey === weekKey && r.type !== 'directives'),
+    [weeklyReports, weekKey]
+  );
+  const weekDirectives = useMemo(() => {
+    const map = {};
+    weeklyReports.filter(r => r && r.weekKey === weekKey && r.type === 'directives').forEach(r => { map[r.userId] = r; });
+    return map;
+  }, [weeklyReports, weekKey]);
+  const myReport = weekReports.find(r => r.id === myReportId) || null;
+
+  // Bỏ báo cáo của tuần cũ khỏi máy khi sang tuần mới (máy chủ cũng tự xoá)
+  useEffect(() => {
+    if (!weekKey) return;
+    if (weeklyReports.some(r => r && r.weekKey !== weekKey)) {
+      setWeeklyReports(prev => prev.filter(r => r && r.weekKey === weekKey));
+    }
+  }, [weekKey, weeklyReports]);
+
+  // Bản nháp báo cáo của tôi (chỉ lưu khi bấm Gửi / Cập nhật)
+  useEffect(() => {
+    if (view !== 'weekly' || !weekKey) return;
+    if (!weeklyDraft || weeklyDraft.weekKey !== weekKey || weeklyDraft.reportId !== myReportId) {
+      setWeeklyDraft({
+        weekKey,
+        reportId: myReportId,
+        items: (myReport?.items || []).map(it => ({ ...it }))
+      });
+    }
+  }, [view, weekKey, myReportId, myReport]);
+
+  const toggleWeeklyOrder = (order) => {
+    setWeeklyDraft(prev => {
+      const items = prev?.items || [];
+      if (items.some(it => it.orderId === order.id)) {
+        return { ...prev, items: items.filter(it => it.orderId !== order.id) };
+      }
+      return {
+        ...prev,
+        items: [...items, {
+          orderId: order.id,
+          orderNumber: order.orderNumber || '',
+          ketQua: suggestKetQua(order),
+          keHoach: suggestKeHoach(order),
+          vuongMac: ''
+        }]
+      };
+    });
+  };
+
+  const updateWeeklyItem = (orderId, field, value) => {
+    setWeeklyDraft(prev => ({ ...prev, items: (prev?.items || []).map(it => (it.orderId === orderId ? { ...it, [field]: value } : it)) }));
+  };
+
+  const handleSaveWeeklyReport = () => {
+    if (!currentUser || !weekKey || !weeklyDraft) return;
+    const nowIso = new Date().toISOString();
+    const record = {
+      id: myReportId,
+      weekKey,
+      userId: currentUser.id,
+      userName: currentUser.fullName,
+      items: weeklyDraft.items.map(it => {
+        const o = orders.find(x => x.id === it.orderId);
+        return {
+          orderId: it.orderId,
+          orderNumber: o?.orderNumber || it.orderNumber || '',
+          ketQua: it.ketQua || '',
+          keHoach: it.keHoach || '',
+          vuongMac: it.vuongMac || ''
+        };
+      }),
+      submittedAt: myReport?.submittedAt || nowIso,
+      updatedAt: nowIso
+    };
+    setWeeklyReports(prev => {
+      const exists = prev.some(r => r.id === record.id);
+      return exists ? prev.map(r => (r.id === record.id ? record : r)) : [record, ...prev];
+    });
+    showToast(myReport ? 'Đã cập nhật báo cáo giao ban!' : 'Đã gửi báo cáo giao ban cho Trưởng phòng!');
+  };
+
+  const handleSaveDirective = (report, item, text) => {
+    const clean = (text || '').trim();
+    const dirId = `${weekKey}|${report.userId}|chidao`;
+    const nowIso = new Date().toISOString();
+    setWeeklyReports(prev => {
+      const existing = prev.find(r => r.id === dirId);
+      const directives = { ...(existing?.directives || {}) };
+      if (clean) directives[item.orderId] = { text: clean, by: currentUser.fullName, at: nowIso };
+      else delete directives[item.orderId];
+      const rec = { id: dirId, type: 'directives', weekKey, userId: report.userId, directives, updatedAt: nowIso };
+      return existing ? prev.map(r => (r.id === dirId ? rec : r)) : [rec, ...prev];
+    });
+    if (clean) {
+      triggerNotification([report.userId], 'Chỉ đạo giao ban', `ĐH ${item.orderNumber || ''}: ${clean}`);
+    }
+    setDirectiveEdit({ key: null, text: '' });
+    showToast(clean ? 'Đã gửi chỉ đạo cho nhân viên!' : 'Đã xoá chỉ đạo.', 'info');
+  };
+
+  // --- USER MANAGEMENT (qua máy chủ, mật khẩu được mã hoá) ---
+  const handleSaveUser = async (userData) => {
     const trimmedUsername = (userData.username || '').trim();
     if (!trimmedUsername) {
       showToast('Vui lòng nhập tên đăng nhập!', 'error');
       return;
     }
-    const isDuplicate = users.some(u => u.id !== userData.id && u.username.toLowerCase() === trimmedUsername.toLowerCase());
-    if (isDuplicate) {
-      showToast('Tên đăng nhập này đã tồn tại!', 'error');
+    const pwd = (userData.password || '').trim();
+    if (!userData.id && pwd.length < 6) {
+      showToast('Mật khẩu phải có ít nhất 6 ký tự!', 'error');
       return;
     }
-    if (!userData.password || !userData.password.trim()) {
-      showToast('Vui lòng nhập mật khẩu cho tài khoản!', 'error');
+    if (userData.id && pwd && pwd.length < 6) {
+      showToast('Mật khẩu mới phải có ít nhất 6 ký tự (hoặc để trống nếu không đổi)!', 'error');
       return;
     }
-
-    if (userData.id) {
-      setUsers(prev => prev.map(u => u.id === userData.id ? { ...u, ...userData, username: trimmedUsername } : u));
-      if (currentUser?.id === userData.id) {
-        setCurrentUser(prev => ({ ...prev, ...userData, username: trimmedUsername }));
-      }
-      showToast('Cập nhật tài khoản thành công!');
-    } else {
-      setUsers(prev => [...prev, { ...userData, username: trimmedUsername, id: 'user-' + Date.now() }]);
-      showToast('Tạo tài khoản mới thành công!');
+    try {
+      await rpcCall('sv_user_save', {
+        p_token: tokenRef.current,
+        p_user: { id: userData.id || null, username: trimmedUsername, fullName: userData.fullName || '', role: userData.role || 'STAFF', password: pwd }
+      });
+      await pullNow(false);
+      showToast(userData.id ? 'Cập nhật tài khoản thành công!' : 'Tạo tài khoản mới thành công!');
+      setUserModal({ open: false, data: null });
+      setModalShowPassword(false);
+    } catch (e) {
+      showToast(errText(e), 'error');
     }
-    setUserModal({ open: false, data: null });
-    setModalShowPassword(false);
   };
 
-  const handleChangePassword = (e) => {
+  const handleDeleteUser = (u) => {
+    setConfirmDialog({
+      title: 'Xoá tài khoản',
+      message: `Xoá tài khoản "${u.username}" (${u.fullName})? Người này sẽ không đăng nhập được nữa. Dữ liệu họ đã nhập vẫn được giữ nguyên.`,
+      onConfirm: async () => {
+        setConfirmDialog(null);
+        try {
+          await rpcCall('sv_user_delete', { p_token: tokenRef.current, p_id: u.id });
+          await pullNow(false);
+          showToast('Đã xoá tài khoản!', 'info');
+        } catch (e) {
+          showToast(errText(e), 'error');
+        }
+      }
+    });
+  };
+
+  const handleChangePassword = async (e) => {
     e.preventDefault();
     const { targetUser, oldPassword, newPassword, confirmPassword } = passwordModal;
     if (!targetUser) return;
-
     const isSelfChange = targetUser.id === currentUser?.id;
-    const isAdminResettingOther = currentUser?.role === 'ADMIN' && !isSelfChange;
-
-    if (!isAdminResettingOther && oldPassword !== targetUser.password) {
-      showToast('Mật khẩu hiện tại không chính xác!', 'error');
-      return;
-    }
-    if (!newPassword || newPassword.trim().length < 3) {
-      showToast('Mật khẩu mới phải có ít nhất 3 ký tự!', 'error');
+    if (!newPassword || newPassword.trim().length < 6) {
+      showToast('Mật khẩu mới phải có ít nhất 6 ký tự!', 'error');
       return;
     }
     if (newPassword !== confirmPassword) {
       showToast('Xác nhận mật khẩu mới không khớp!', 'error');
       return;
     }
-
-    setUsers(prev => prev.map(u => u.id === targetUser.id ? { ...u, password: newPassword.trim() } : u));
-    if (isSelfChange) {
-      setCurrentUser(prev => ({ ...prev, password: newPassword.trim() }));
+    try {
+      await rpcCall('sv_change_password', {
+        p_token: tokenRef.current,
+        p_target: targetUser.id,
+        p_old: isSelfChange ? oldPassword : null,
+        p_new: newPassword.trim()
+      });
+      setPasswordModal({ open: false, targetUser: null, oldPassword: '', newPassword: '', confirmPassword: '' });
+      showToast(`Đã đổi mật khẩu cho tài khoản "${targetUser.username}" thành công!`);
+    } catch (err) {
+      showToast(errText(err), 'error');
     }
-    setPasswordModal({ open: false, targetUser: null, oldPassword: '', newPassword: '', confirmPassword: '' });
-    showToast(`Đã đổi mật khẩu cho tài khoản "${targetUser.username}" thành công!`);
   };
 
   const handleSort = (key) => {
@@ -2054,13 +3163,28 @@ export default function App() {
   };
 
   // --- BACKEND VALIDATION & CRUD HANDLERS: ORDERS ---
-  const handleSaveOrder = (formData) => {
-    const backendErrors = validateOrderData(formData, orders);
-    if (Object.keys(backendErrors).length > 0) {
-      setOrderModal(prev => ({ ...prev, errors: backendErrors }));
-      showToast('Dữ liệu đơn hàng không hợp lệ, vui lòng kiểm tra lại các cảnh báo!', 'error');
-      return;
+  const handleSaveOrder = async (formData) => {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    try {
+      const latest = await fetchLatestForDupCheck();
+      const backendErrors = validateOrderData(formData, latest.orders, latest.contracts);
+      if (Object.keys(backendErrors).length > 0) {
+        setOrderModal(prev => ({ ...prev, errors: backendErrors }));
+        const firstMsg = Object.values(backendErrors)[0];
+        showToast(`Không lưu được: ${firstMsg}`, 'error');
+        return;
+      }
+      // Lấy dữ liệu mới nhất làm nền rồi mới thêm/sửa, tránh ghi đè mất đơn hàng người khác vừa tạo
+      if (latest.freshOrders) setOrders(latest.orders);
+      if (latest.freshContracts) setContracts(latest.contracts);
+      saveOrderCore(formData);
+    } finally {
+      savingRef.current = false;
     }
+  };
+
+  const saveOrderCore = (formData) => {
 
     const cleanedRounds = getNormalizedOrderRounds(formData).map((r, idx) => ({
       ...r,
@@ -2155,7 +3279,7 @@ export default function App() {
   const handleDeleteOrder = (id) => {
     setConfirmDialog({
       title: 'Xác nhận xóa đơn hàng',
-      message: 'Toàn bộ thông tin tiến độ và lịch sử cập nhật của đơn hàng này sẽ bị xóa. Bạn có chắc chắn?',
+      message: 'Đơn hàng sẽ được chuyển vào Thùng rác (lấy lại được trong 30 ngày). Bạn có chắc chắn?',
       onConfirm: () => {
         setOrders(prev => prev.filter(o => o.id !== id));
         if (activeOrderId === id) setView('orders');
@@ -2258,14 +3382,14 @@ export default function App() {
     setOrderModal({
       open: true,
       data: { ...initialData },
-      errors: validateOrderData(initialData, orders)
+      errors: validateOrderData(initialData, orders, contracts)
     });
   };
 
   const updateOrderField = (field, value) => {
     setOrderModal(prev => {
       const nextData = { ...prev.data, [field]: value };
-      const nextErrors = validateOrderData(nextData, orders);
+      const nextErrors = validateOrderData(nextData, orders, contracts);
       return { ...prev, data: nextData, errors: nextErrors };
     });
   };
@@ -2275,7 +3399,7 @@ export default function App() {
       const rounds = [...(prev.data.rounds || [])];
       rounds[roundIndex] = { ...rounds[roundIndex], [field]: value };
       const nextData = { ...prev.data, rounds };
-      const nextErrors = validateOrderData(nextData, orders);
+      const nextErrors = validateOrderData(nextData, orders, contracts);
       return { ...prev, data: nextData, errors: nextErrors };
     });
   };
@@ -2296,7 +3420,7 @@ export default function App() {
         contracts: []
       });
       const nextData = { ...prev.data, rounds };
-      return { ...prev, data: nextData, errors: validateOrderData(nextData, orders) };
+      return { ...prev, data: nextData, errors: validateOrderData(nextData, orders, contracts) };
     });
   };
 
@@ -2304,7 +3428,7 @@ export default function App() {
     setOrderModal(prev => {
       const rounds = (prev.data.rounds || []).filter((_, i) => i !== roundIndex);
       const nextData = { ...prev.data, rounds };
-      return { ...prev, data: nextData, errors: validateOrderData(nextData, orders) };
+      return { ...prev, data: nextData, errors: validateOrderData(nextData, orders, contracts) };
     });
   };
 
@@ -2320,7 +3444,7 @@ export default function App() {
       });
       rounds[roundIndex] = { ...rounds[roundIndex], contracts: curContracts };
       const nextData = { ...prev.data, rounds };
-      return { ...prev, data: nextData, errors: validateOrderData(nextData, orders) };
+      return { ...prev, data: nextData, errors: validateOrderData(nextData, orders, contracts) };
     });
   };
 
@@ -2331,7 +3455,7 @@ export default function App() {
       curContracts[contractIndex] = { ...curContracts[contractIndex], [field]: value };
       rounds[roundIndex] = { ...rounds[roundIndex], contracts: curContracts };
       const nextData = { ...prev.data, rounds };
-      return { ...prev, data: nextData, errors: validateOrderData(nextData, orders) };
+      return { ...prev, data: nextData, errors: validateOrderData(nextData, orders, contracts) };
     });
   };
 
@@ -2341,7 +3465,7 @@ export default function App() {
       const curContracts = (rounds[roundIndex].contracts || []).filter((_, i) => i !== contractIndex);
       rounds[roundIndex] = { ...rounds[roundIndex], contracts: curContracts };
       const nextData = { ...prev.data, rounds };
-      return { ...prev, data: nextData, errors: validateOrderData(nextData, orders) };
+      return { ...prev, data: nextData, errors: validateOrderData(nextData, orders, contracts) };
     });
   };
 
@@ -2423,15 +3547,38 @@ export default function App() {
 
             <button
               type="submit"
-              className="w-full py-2.5 rounded-xl bg-blue-700 hover:bg-blue-600 text-white font-bold text-xs shadow-lg transition-all active:scale-[0.99]"
+              disabled={loginBusy}
+              className="w-full py-2.5 rounded-xl bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white font-bold text-xs shadow-lg transition-all active:scale-[0.99]"
             >
-              Đăng nhập hệ thống
+              {loginBusy ? 'Đang đăng nhập...' : 'Đăng nhập hệ thống'}
             </button>
           </form>
 
           <div className="pt-3 border-t border-slate-200/80 text-center text-[11px] text-slate-600 font-medium">
             Công ty Cổ phần Than Cao Sơn - TKV • SMART VẬT TƯ
           </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Màn hình chờ trong lúc tải dữ liệu lần đầu sau khi đăng nhập
+  if (!cloudReady) {
+    return (
+      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-6 font-sans">
+        <div className="bg-white border border-slate-200 rounded-2xl shadow-xl p-6 w-full max-w-sm text-center space-y-3 text-sm">
+          <div className="text-base font-bold text-slate-800">SMART VẬT TƯ</div>
+          {cloudSyncStatus === 'error' ? (
+            <>
+              <div className="text-red-600 text-xs">Không tải được dữ liệu: {cloudErrorDetail}</div>
+              <div className="flex justify-center gap-2">
+                <button onClick={() => window.location.reload()} className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold">Thử lại</button>
+                <button onClick={handleLogout} className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold">Đăng xuất</button>
+              </div>
+            </>
+          ) : (
+            <div className="text-slate-500 text-xs">Đang tải dữ liệu, vui lòng chờ...</div>
+          )}
         </div>
       </div>
     );
@@ -2484,7 +3631,7 @@ export default function App() {
 
           <nav className="p-2 space-y-1">
             <button
-              onClick={() => setView('dashboard')}
+              onClick={() => goMenu('dashboard')}
               className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
                 view === 'dashboard' ? 'bg-slate-700 text-white border border-slate-600 shadow-xs' : 'text-slate-300 hover:bg-slate-700/60 hover:text-white'
               }`}
@@ -2494,7 +3641,7 @@ export default function App() {
             </button>
 
             <button
-              onClick={() => setView('orders')}
+              onClick={() => goMenu('orders')}
               className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
                 view === 'orders' || view === 'order_detail' ? 'bg-slate-700 text-white border border-slate-600 shadow-xs' : 'text-slate-300 hover:bg-slate-700/60 hover:text-white'
               }`}
@@ -2504,7 +3651,7 @@ export default function App() {
             </button>
 
             <button
-              onClick={() => { setContractSubTab('CONTRACTS'); setView('list'); }}
+              onClick={() => goMenu('list')}
               className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
                 view === 'list' || view === 'detail' ? 'bg-slate-700 text-white border border-slate-600 shadow-xs' : 'text-slate-300 hover:bg-slate-700/60 hover:text-white'
               }`}
@@ -2514,18 +3661,40 @@ export default function App() {
             </button>
 
             <button
-              onClick={() => { setActiveTaskId(null); setView('tasks'); }}
+              onClick={() => goMenu('tasks')}
               className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
                 view === 'tasks' ? 'bg-slate-700 text-white border border-slate-600 shadow-xs' : 'text-slate-300 hover:bg-slate-700/60 hover:text-white'
               }`}
             >
               <ClipboardList size={16} className="shrink-0 text-amber-300" />
-              <span className="hidden md:inline truncate">Giao việc ({tasks.length})</span>
+              <span className="hidden md:inline truncate">
+                {currentUser?.role === 'ADMIN' ? 'Giao việc' : 'Công việc'} ({visibleTasks.length})
+              </span>
+            </button>
+
+            <button
+              onClick={() => goMenu('weekly')}
+              className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
+                view === 'weekly' ? 'bg-slate-700 text-white border border-slate-600 shadow-xs' : 'text-slate-300 hover:bg-slate-700/60 hover:text-white'
+              }`}
+            >
+              <CheckSquare size={16} className="shrink-0 text-teal-300" />
+              <span className="hidden md:inline truncate">Giao ban tuần</span>
+            </button>
+
+            <button
+              onClick={() => goMenu('trash')}
+              className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
+                view === 'trash' ? 'bg-slate-700 text-white border border-slate-600 shadow-xs' : 'text-slate-300 hover:bg-slate-700/60 hover:text-white'
+              }`}
+            >
+              <Trash2 size={16} className="shrink-0 text-rose-300" />
+              <span className="hidden md:inline truncate">Thùng rác</span>
             </button>
 
             {currentUser?.role === 'ADMIN' && (
               <button
-                onClick={() => setView('users')}
+                onClick={() => goMenu('users')}
                 className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
                   view === 'users' ? 'bg-slate-700 text-white border border-slate-600 shadow-xs' : 'text-slate-300 hover:bg-slate-700/60 hover:text-white'
                 }`}
@@ -2596,6 +3765,8 @@ export default function App() {
                   {view === 'order_detail' && 'Chi tiết Tiến độ Đơn hàng'}
                   {view === 'tasks' && 'Quản lý Giao việc & Tiến độ'}
                   {view === 'users' && 'Phân quyền & Tài khoản'}
+                  {view === 'weekly' && 'Báo cáo Giao ban tuần'}
+                  {view === 'trash' && 'Thùng rác (giữ 30 ngày)'}
                 </h1>
                 <span className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-200/80 border border-slate-300 text-[11px] text-slate-700 font-medium shrink-0">
                   <Calendar size={12} className="text-slate-600" />
@@ -2618,7 +3789,7 @@ export default function App() {
                 />
                 <button
                   type="button"
-                  onClick={handleManualBackup}
+                  onClick={() => handleManualBackup(false)}
                   className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 transition-colors"
                   title="Tải file sao lưu toàn bộ dữ liệu (.json) về máy tính"
                 >
@@ -2629,10 +3800,10 @@ export default function App() {
                   type="button"
                   onClick={openAutoBackupManager}
                   className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 transition-colors"
-                  title="Trung tâm tự động sao lưu 14 ngày & Khôi phục dữ liệu"
+                  title="Sao lưu, khôi phục, thùng rác và nhật ký thay đổi"
                 >
                   <History size={13} />
-                  <span className="hidden lg:inline">Sao lưu tự động</span>
+                  <span className="hidden lg:inline">Sao lưu &amp; Khôi phục</span>
                 </button>
               </div>
             )}
@@ -2642,9 +3813,13 @@ export default function App() {
               type="button"
               onClick={() => {
                 if (cloudSyncStatus === 'connected') {
-                  showToast('Đã kết nối và đồng bộ dữ liệu trực tiếp với Supabase Cloud!');
+                  showToast('Đã lưu: mọi thay đổi đã được gửi lên máy chủ.');
+                } else if (cloudSyncStatus === 'syncing') {
+                  showToast('Đang gửi thay đổi lên máy chủ...', 'info');
                 } else {
-                  showToast(cloudErrorDetail || 'Chưa tạo bảng app_store trên Supabase', 'error');
+                  showToast(cloudErrorDetail || 'Mất kết nối máy chủ', 'error');
+                  pullNow(false).catch(() => {});
+                  flushPush();
                 }
               }}
               className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer transition-colors ${
@@ -2663,10 +3838,10 @@ export default function App() {
               {cloudSyncStatus === 'connected' ? <Cloud size={13} /> : <CloudOff size={13} />}
               <span>
                 {cloudSyncStatus === 'connected'
-                  ? 'Cloud Supabase'
+                  ? 'Đã lưu'
                   : cloudSyncStatus === 'syncing'
-                  ? 'Đang đồng bộ...'
-                  : 'Lỗi nối Supabase (Bấm xem)'}
+                  ? 'Đang lưu...'
+                  : 'Chưa lưu được (bấm thử lại)'}
               </span>
             </button>
 
@@ -2727,31 +3902,44 @@ export default function App() {
             </div>
 
             {view === 'tasks' ? (
-              <button
-                onClick={() => setTaskModal({
-                  open: true,
-                  data: {
-                    title: '',
-                    description: '',
-                    startDate: getToday(),
-                    dueDate: getToday(),
-                    assigneeIds: currentUser?.role === 'ADMIN' ? [] : [currentUser?.id].filter(Boolean)
-                  }
-                })}
-                className="flex items-center gap-1.5 bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold px-3 py-2 rounded-xl shadow-sm transition-all active:scale-95"
-              >
-                <Plus size={15} />
-                <span>{currentUser?.role === 'ADMIN' ? 'Giao việc' : 'Đặt nhắc nhở'}</span>
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => openNewTaskModal(true)}
+                  className="flex items-center gap-1.5 bg-amber-500 hover:bg-amber-400 text-slate-900 text-xs font-semibold px-3 py-2 rounded-xl shadow-sm transition-all active:scale-95"
+                  title="Tự giao việc / đặt nhắc nhở cho chính mình"
+                >
+                  <Bell size={15} />
+                  <span className="hidden sm:inline">Tự nhắc việc</span>
+                </button>
+                {currentUser?.role === 'ADMIN' && (
+                  <button
+                    onClick={() => openNewTaskModal(false)}
+                    className="flex items-center gap-1.5 bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold px-3 py-2 rounded-xl shadow-sm transition-all active:scale-95"
+                  >
+                    <Plus size={15} />
+                    <span>Giao việc</span>
+                  </button>
+                )}
+              </div>
             ) : (view === 'orders' || view === 'order_detail') ? (
-              <button
-                onClick={() => openOrderFormModal()}
-                className="flex items-center gap-1.5 bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold px-3 py-2 rounded-xl shadow-sm transition-all active:scale-95"
-              >
-                <Plus size={15} />
-                <span>Thêm đơn hàng</span>
-              </button>
-            ) : view !== 'dashboard' ? (
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => openNumberRegistry('QD')}
+                  className="flex items-center gap-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold px-3 py-2 rounded-xl shadow-sm transition-all active:scale-95"
+                  title="Sổ đăng ký số Quyết định & Thư mời chào giá"
+                >
+                  <ClipboardList size={15} />
+                  <span className="hidden sm:inline">Sổ đăng ký số</span>
+                </button>
+                <button
+                  onClick={() => openOrderFormModal()}
+                  className="flex items-center gap-1.5 bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold px-3 py-2 rounded-xl shadow-sm transition-all active:scale-95"
+                >
+                  <Plus size={15} />
+                  <span>Thêm đơn hàng</span>
+                </button>
+              </div>
+            ) : (view !== 'dashboard' && view !== 'weekly' && view !== 'trash' && view !== 'users') ? (
               view === 'list' && contractSubTab === 'SUPPLIERS' ? (
                 <button
                   onClick={() =>
@@ -2928,6 +4116,59 @@ export default function App() {
                       </div>
                     );
                   })}
+                </div>
+
+                {/* Việc của tôi & nhắc nhở sắp tới */}
+                <div className="bg-amber-50/60 border border-amber-200 rounded-2xl p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900">
+                      <Bell size={14} className="text-amber-600" />
+                      <span>Việc của tôi &amp; nhắc nhở sắp tới ({myUpcomingTasks.length})</span>
+                    </div>
+                    <button
+                      onClick={() => openNewTaskModal(true)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-900 text-[11px] font-bold"
+                    >
+                      <Plus size={12} /> Tự nhắc việc
+                    </button>
+                  </div>
+                  {myUpcomingTasks.length === 0 ? (
+                    <div className="text-[11px] text-slate-500 italic">
+                      Bạn chưa có việc nào đang mở. Bấm <strong>"Tự nhắc việc"</strong> để tự đặt việc và giờ nhắc cho mình.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-amber-200/70 bg-white rounded-xl border border-amber-200 overflow-hidden">
+                      {myUpcomingTasks.slice(0, 6).map(t => {
+                        const k = getEffectiveTaskStatus(t);
+                        const m = TASK_STATUS_META[k] || TASK_STATUS_META.IN_PROGRESS;
+                        const daysLeft = t.dueDate ? diffDays(t.dueDate, getToday()) : null;
+                        return (
+                          <div
+                            key={t.id}
+                            onClick={() => { setTaskStatusFilter('ALL'); setActiveTaskId(t.id); setView('tasks'); }}
+                            className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs cursor-pointer hover:bg-amber-50"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="font-semibold text-slate-800 truncate flex items-center gap-1.5">
+                                {isSelfTask(t) && (
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300 text-[9px] font-bold shrink-0">Tự đặt</span>
+                                )}
+                                <span className="truncate">{t.title}</span>
+                              </div>
+                              <div className="text-[10px] text-slate-500 mt-0.5">
+                                {t.remindAt ? <>⏰ Nhắc: <strong className="text-slate-700">{formatDateTime(t.remindAt)}</strong> • </> : null}
+                                Hạn: <strong className={daysLeft !== null && daysLeft < 0 ? 'text-red-600' : 'text-slate-700'}>{formatDate(t.dueDate)}</strong>
+                                {daysLeft !== null && (daysLeft < 0 ? ` (quá ${-daysLeft} ngày)` : daysLeft === 0 ? ' (hôm nay)' : ` (còn ${daysLeft} ngày)`)}
+                              </div>
+                            </div>
+                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${m.color}`}>
+                              <span>{m.icon}</span><span>{m.label}</span>
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -3301,10 +4542,10 @@ export default function App() {
               <div className="max-w-5xl mx-auto space-y-4 pb-8">
                 <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
                   <button
-                    onClick={() => setView('list')}
-                    className="flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 bg-white border border-slate-200 px-3 py-1.5 rounded-xl shadow-2xs"
+                    onClick={() => goBack('list')}
+                    className="flex items-center gap-1.5 text-sm font-bold text-white bg-blue-600 hover:bg-blue-500 active:scale-95 px-4 py-2.5 rounded-xl shadow-md transition-all"
                   >
-                    <ChevronLeft size={15} /> Quay lại danh sách
+                    <ChevronLeft size={20} /> Quay lại danh sách
                   </button>
 
                   <div className="flex flex-wrap items-center gap-2">
@@ -3317,6 +4558,12 @@ export default function App() {
                         <ShoppingBag size={14} /> Đơn hàng gốc: {linkedOrder.orderNumber || 'Xem ĐH'}
                       </button>
                     )}
+                    <button
+                      onClick={() => openAuditModal('contract', activeContract.id, `Hợp đồng ${formatContractCode(activeContract.code)}`)}
+                      className="flex items-center gap-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl shadow-2xs"
+                    >
+                      <History size={14} className="text-slate-600" /> Lịch sử sửa đổi
+                    </button>
                     <button
                       onClick={() => handleOpenPrintContract(activeContract)}
                       className="flex items-center gap-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl shadow-2xs"
@@ -3939,13 +5186,19 @@ export default function App() {
               <div className="max-w-5xl mx-auto space-y-4 pb-8">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <button
-                    onClick={() => setView('orders')}
-                    className="flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 bg-white border border-slate-200 px-3 py-1.5 rounded-xl shadow-2xs"
+                    onClick={() => goBack('orders')}
+                    className="flex items-center gap-1.5 text-sm font-bold text-white bg-blue-600 hover:bg-blue-500 active:scale-95 px-4 py-2.5 rounded-xl shadow-md transition-all"
                   >
-                    <ChevronLeft size={15} /> Quay lại danh sách đơn hàng
+                    <ChevronLeft size={20} /> Quay lại danh sách đơn hàng
                   </button>
 
                   <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      onClick={() => openAuditModal('order', activeOrder.id, `Đơn hàng ${activeOrder.orderNumber || ''}`)}
+                      className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 px-3 py-1.5 rounded-xl"
+                    >
+                      <History size={14} /> Lịch sử sửa đổi
+                    </button>
                     {canEditOrder(activeOrder) && (
                       <>
                         <button
@@ -3964,6 +5217,94 @@ export default function App() {
                     )}
                   </div>
                 </div>
+
+                {/* HỒ SƠ SCAN CỦA ĐƠN HÀNG (GOOGLE DRIVE) */}
+                {(() => {
+                  const missing = getMissingOrderDocs(activeOrder);
+                  const step = getOrderOverallStep(activeOrder);
+                  const editable = canEditOrder(activeOrder);
+                  const docs = activeOrder.docs || {};
+                  const doneCount = ORDER_DOC_SLOTS.filter(sl => (docs[sl.key] || []).length > 0).length;
+                  return (
+                    <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3 shadow-2xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <FolderCheck size={16} className="text-emerald-600" />
+                          <h3 className="text-sm font-bold text-slate-800">Hồ sơ scan ({doneCount}/{ORDER_DOC_SLOTS.length})</h3>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {!appConfig.driveScriptUrl && (
+                            <span className="text-[11px] text-amber-700 font-semibold">Chưa kết nối Google Drive</span>
+                          )}
+                          <button
+                            onClick={() => setDocsOpenId(docsOpenId === activeOrder.id ? null : activeOrder.id)}
+                            className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700"
+                          >
+                            {docsOpenId === activeOrder.id ? 'Thu gọn ▴' : 'Xem / tải hồ sơ ▾'}
+                          </button>
+                        </div>
+                      </div>
+                      {missing.length > 0 ? (
+                        <div className="text-[11px] px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900">
+                          Còn thiếu: <strong>{missing.map(m => m.label).join(', ')}</strong>
+                        </div>
+                      ) : (
+                        <div className="text-[11px] px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold">
+                          Đã đủ hồ sơ đến bước hiện tại.
+                        </div>
+                      )}
+                      {docsOpenId === activeOrder.id && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                        {ORDER_DOC_SLOTS.map(sl => {
+                          const files = docs[sl.key] || [];
+                          const upKey = `${activeOrder.id}|${sl.key}`;
+                          const uploading = !!docUploading[upKey];
+                          const expected = sl.step <= step;
+                          return (
+                            <div key={sl.key} className={`p-2.5 rounded-xl border text-xs ${files.length ? 'border-emerald-200 bg-emerald-50/40' : expected ? 'border-amber-200 bg-amber-50/40' : 'border-slate-200 bg-slate-50/60'}`}>
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-semibold text-slate-800 flex items-center gap-1.5">
+                                  {files.length ? <CheckCircle2 size={14} className="text-emerald-600" /> : <span className={`w-3.5 h-3.5 rounded-full border-2 ${expected ? 'border-amber-500' : 'border-slate-300'}`} />}
+                                  {sl.label}
+                                </span>
+                                {editable && (
+                                  <label className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${uploading ? 'bg-slate-200 text-slate-500' : 'bg-blue-600 hover:bg-blue-500 text-white'}`}>
+                                    <Upload size={12} /> {uploading ? 'Đang tải...' : 'Tải lên'}
+                                    <input
+                                      type="file"
+                                      multiple
+                                      accept=".pdf,image/*"
+                                      disabled={uploading}
+                                      className="hidden"
+                                      onChange={e => { const fl = e.target.files; handleUploadOrderDocs(activeOrder, sl, fl); e.target.value = ''; }}
+                                    />
+                                  </label>
+                                )}
+                              </div>
+                              {files.length > 0 && (
+                                <ul className="mt-1.5 space-y-1">
+                                  {files.map(f => (
+                                    <li key={f.id || f.url} className="flex items-center gap-1.5 text-[11px]">
+                                      <a href={f.url} target="_blank" rel="noreferrer" className="text-blue-700 hover:underline truncate flex-1" title={`${f.uploadedBy || ''} • ${f.uploadedAt ? new Date(f.uploadedAt).toLocaleString('vi-VN') : ''}`}>
+                                        {f.name}
+                                      </a>
+                                      {editable && (
+                                        <button onClick={() => handleRemoveOrderDoc(activeOrder, sl, f)} className="text-slate-400 hover:text-red-600" title="Gỡ khỏi hồ sơ">
+                                          <X size={12} />
+                                        </button>
+                                      )}
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-2xs">
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
@@ -4147,25 +5488,9 @@ export default function App() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-sm font-bold text-slate-800">Danh sách Tài khoản &amp; Phân quyền</h2>
-                  <p className="text-xs text-slate-500">Quản trị viên có thể xem toàn bộ mật khẩu, tạo tài khoản mới và cấp lại mật khẩu cho nhân viên.</p>
+                  <p className="text-xs text-slate-500">Mật khẩu được mã hoá trên máy chủ — không ai xem được, kể cả Quản trị viên. Quản trị viên có thể tạo tài khoản và đặt lại mật khẩu cho nhân viên.</p>
                 </div>
                 <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => {
-                      const allVisible = users.every(u => visiblePasswords[u.id]);
-                      if (allVisible) {
-                        setVisiblePasswords({});
-                      } else {
-                        const next = {};
-                        users.forEach(u => { next[u.id] = true; });
-                        setVisiblePasswords(next);
-                      }
-                    }}
-                    className="flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 text-xs font-semibold px-3 py-1.5 rounded-xl"
-                  >
-                    {users.every(u => visiblePasswords[u.id]) ? <EyeOff size={14} /> : <Eye size={14} />}
-                    <span>{users.every(u => visiblePasswords[u.id]) ? 'Ẩn tất cả MK' : 'Hiện tất cả MK'}</span>
-                  </button>
                   <button
                     onClick={() => {
                       setModalShowPassword(false);
@@ -4183,7 +5508,6 @@ export default function App() {
                   <thead className="text-[11px] text-slate-600 font-bold uppercase bg-slate-50 border-b border-slate-200">
                     <tr>
                       <th className="px-4 py-2.5">Tên đăng nhập</th>
-                      <th className="px-4 py-2.5">Mật khẩu</th>
                       <th className="px-4 py-2.5">Họ và tên</th>
                       <th className="px-4 py-2.5">Vai trò</th>
                       <th className="px-4 py-2.5">Số HĐ được giao</th>
@@ -4193,24 +5517,9 @@ export default function App() {
                   <tbody className="divide-y divide-slate-100">
                     {users.map(u => {
                       const assignedCount = contracts.filter(c => c.assignedTo === u.id).length;
-                      const isPassVisible = !!visiblePasswords[u.id];
                       return (
                         <tr key={u.id} className="hover:bg-slate-50">
                           <td className="px-4 py-3 font-mono font-semibold text-blue-600">{u.username}</td>
-                          <td className="px-4 py-3">
-                            <div className="inline-flex items-center gap-2 bg-slate-50 border border-slate-200 px-2.5 py-1 rounded-lg">
-                              <span className="font-mono font-semibold text-amber-700">
-                                {isPassVisible ? (u.password || '---') : '••••••••'}
-                              </span>
-                              <button
-                                onClick={() => setVisiblePasswords(prev => ({ ...prev, [u.id]: !prev[u.id] }))}
-                                className="text-slate-400 hover:text-slate-700"
-                                title={isPassVisible ? 'Ẩn mật khẩu' : 'Xem mật khẩu'}
-                              >
-                                {isPassVisible ? <EyeOff size={13} /> : <Eye size={13} />}
-                              </button>
-                            </div>
-                          </td>
                           <td className="px-4 py-3 font-semibold text-slate-800">{u.fullName}</td>
                           <td className="px-4 py-3">
                             <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
@@ -4238,19 +5547,16 @@ export default function App() {
                               <button
                                 onClick={() => {
                                   setModalShowPassword(false);
-                                  setUserModal({ open: true, data: { ...u } });
+                                  setUserModal({ open: true, data: { ...u, password: '' } });
                                 }}
                                 className="p-1.5 text-slate-500 hover:text-blue-600 bg-slate-50 rounded-lg border border-slate-200"
                                 title="Sửa thông tin"
                               >
                                 <Edit size={13} />
                               </button>
-                              {u.username !== 'admin' && (
+                              {u.id !== currentUser?.id && (
                                 <button
-                                  onClick={() => {
-                                    setUsers(prev => prev.filter(item => item.id !== u.id));
-                                    showToast('Đã xóa tài khoản!', 'info');
-                                  }}
+                                  onClick={() => handleDeleteUser(u)}
                                   className="p-1.5 text-slate-500 hover:text-red-600 bg-slate-50 rounded-lg border border-slate-200"
                                   title="Xóa tài khoản"
                                 >
@@ -4268,27 +5574,368 @@ export default function App() {
             </div>
           )}
 
+          {/* VIEW: THÙNG RÁC */}
+          {view === 'trash' && (() => {
+            const kinds = [
+              { key: 'ALL', label: 'Tất cả' }, { key: 'order', label: 'Đơn hàng' }, { key: 'contract', label: 'Hợp đồng' },
+              { key: 'supplier', label: 'NCC' }, { key: 'task', label: 'Công việc' }
+            ];
+            const items = trashState.items.filter(it => trashFilter === 'ALL' || it.kind === trashFilter);
+            return (
+              <div className="max-w-4xl mx-auto space-y-3">
+                <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-sm font-bold text-slate-800">Thùng rác</h2>
+                      <p className="text-xs text-slate-500">Mục bị xoá được giữ 30 ngày, sau đó tự xoá hẳn. Bấm "Khôi phục" để lấy lại.</p>
+                    </div>
+                    <button onClick={loadTrash} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700">
+                      <RefreshCw size={13} /> Tải lại
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {kinds.map(k => (
+                      <button
+                        key={k.key}
+                        onClick={() => setTrashFilter(k.key)}
+                        className={`px-3 py-1 rounded-full text-xs font-semibold border ${trashFilter === k.key ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-600 border-slate-300'}`}
+                      >
+                        {k.label} ({k.key === 'ALL' ? trashState.items.length : trashState.items.filter(it => it.kind === k.key).length})
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="bg-white border border-slate-200 rounded-2xl shadow-2xs divide-y divide-slate-100">
+                  {trashState.loading ? (
+                    <div className="p-8 text-center text-xs text-slate-500">Đang tải...</div>
+                  ) : items.length === 0 ? (
+                    <div className="p-8 text-center text-xs text-slate-500 italic">Thùng rác trống.</div>
+                  ) : items.map(it => {
+                    const daysLeft = Math.max(0, Math.ceil((new Date(it.purgeAt).getTime() - Date.now()) / 86400000));
+                    return (
+                      <div key={`${it.kind}|${it.id}`} className="p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-800 truncate">{recordLabel(it.kind, it.data)}</div>
+                          <div className="text-[11px] text-slate-500">
+                            Xoá bởi <strong>{it.deletedBy || '---'}</strong> lúc {new Date(it.deletedAt).toLocaleString('vi-VN')} • tự xoá hẳn sau <strong className={daysLeft <= 3 ? 'text-red-600' : ''}>{daysLeft} ngày</strong>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button onClick={() => openAuditModal(it.kind, it.id, recordLabel(it.kind, it.data))} className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 font-semibold text-slate-700">
+                            Lịch sử
+                          </button>
+                          <button onClick={() => handleRestoreFromTrash(it)} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">
+                            <RotateCcw size={13} /> Khôi phục
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* VIEW: BÁO CÁO GIAO BAN TUẦN */}
+          {view === 'weekly' && (() => {
+            const isAdmin = currentUser?.role === 'ADMIN';
+            const weekStart = weekKey ? new Date(weekKey + 'T13:00:00') : null;
+            const weekEnd = weekStart ? new Date(weekStart.getTime() + 7 * 86400000) : null;
+            const fmtD = (d) => d ? `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}` : '';
+            const myOrders = orders
+              .filter(o => o.createdBy === currentUser?.id)
+              .filter(o => !orderSearchQuery.trim() || `${o.orderNumber} ${o.cvNumber} ${o.decisionNumber}`.toLowerCase().includes(orderSearchQuery.trim().toLowerCase()))
+              .sort((a, b) => String(b.orderDate || '').localeCompare(String(a.orderDate || '')));
+            const draftItems = weeklyDraft?.items || [];
+            const draftDirty = stableStringify(draftItems.map(({ orderId, ketQua, keHoach, vuongMac }) => ({ orderId, ketQua, keHoach, vuongMac }))) !==
+              stableStringify((myReport?.items || []).map(({ orderId, ketQua, keHoach, vuongMac }) => ({ orderId, ketQua, keHoach, vuongMac })));
+            const myDirectives = weekDirectives[currentUser?.id]?.directives || {};
+
+            const renderProgress = (order) => {
+              const step = getOrderOverallStep(order);
+              return (
+                <div>
+                  <div className="flex gap-0.5 mt-1.5">
+                    {ORDER_PROGRESS_LABELS.map((lb, i) => (
+                      <div key={lb} title={lb} className={`flex-1 h-1.5 rounded ${i + 1 <= step ? 'bg-emerald-500' : i + 1 === step + 1 ? 'bg-blue-500' : 'bg-slate-200'}`} />
+                    ))}
+                  </div>
+                  <div className="text-[11px] mt-1 text-slate-600">
+                    Đang ở: <strong className="text-slate-800">{step >= 9 ? 'Đã quyết toán' : ORDER_PROGRESS_LABELS[Math.min(step, 8)]}</strong> ({Math.min(step + 1, 9)}/9)
+                  </div>
+                </div>
+              );
+            };
+
+            const renderContracts = (order) => {
+              const info = getOrderContractsInfo(order);
+              if (info.length === 0) return null;
+              return (
+                <div className="mt-2 space-y-1">
+                  {info.map(c => (
+                    <div key={c.id} className="text-[11px] px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 flex flex-wrap items-center gap-x-2">
+                      <span className="font-mono font-semibold">{c.code}</span>
+                      {c.partner && <span className="text-slate-600">• {c.partner}</span>}
+                      <span className="text-slate-600">• đã giao {c.pct}%</span>
+                      <span className={c.settled ? 'text-purple-700 font-semibold' : 'text-slate-600'}>• {c.settled ? 'đã quyết toán' : c.statusLabel}</span>
+                      {c.fileUrl && <a href={c.fileUrl} target="_blank" rel="noreferrer" className="text-blue-700 font-semibold underline ml-auto">File HĐ</a>}
+                    </div>
+                  ))}
+                </div>
+              );
+            };
+
+            const docsCount = (order) => {
+              const total = Object.values(order.docs || {}).reduce((n, arr) => n + (arr || []).length, 0);
+              return total;
+            };
+
+            // ===== PHẦN TRƯỞNG PHÒNG: TỔNG HỢP CẢ PHÒNG =====
+            const summary = (() => {
+              if (!isAdmin) return null;
+              const staff = users.filter(u => u.role === 'STAFF');
+              const reports = weekReports.filter(r => (r.items || []).length > 0);
+              const submittedStaff = staff.filter(u => reports.some(r => r.userId === u.id));
+              const allItems = reports.flatMap(r => (r.items || []).map(it => ({ r, it, order: orders.find(o => o.id === it.orderId) })));
+              const issueCount = allItems.filter(x => (x.it.vuongMac || '').trim()).length;
+              const attentionCount = allItems.filter(x => x.order && orderNeedsAttention(x.order)).length;
+              const people = [...reports].sort((a, b) => (a.userName || '').localeCompare(b.userName || ''));
+              return (
+                <div className="space-y-3">
+                  <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h2 className="text-base font-bold text-slate-800">Giao ban tuần {fmtD(weekStart)} – {fmtD(weekEnd)}</h2>
+                        <p className="text-[11px] text-slate-500">Báo cáo tự xoá lúc 13h00 thứ Năm {weekEnd ? formatDate(`${weekEnd.getFullYear()}-${pad2(weekEnd.getMonth() + 1)}-${pad2(weekEnd.getDate())}`) : ''}.</p>
+                      </div>
+                      <button onClick={() => window.print()} className="print:hidden p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700" title="In báo cáo">
+                        <Printer size={16} />
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      <div className="rounded-xl bg-slate-100 p-2.5"><div className="text-[11px] text-slate-500">Đã nộp</div><div className="text-lg font-bold text-slate-800">{submittedStaff.length}/{staff.length} người</div></div>
+                      <div className="rounded-xl bg-slate-100 p-2.5"><div className="text-[11px] text-slate-500">Đơn báo cáo</div><div className="text-lg font-bold text-slate-800">{allItems.length} đơn</div></div>
+                      <div className="rounded-xl bg-red-50 p-2.5"><div className="text-[11px] text-red-700">Có vướng mắc</div><div className="text-lg font-bold text-red-700">{issueCount} đơn</div></div>
+                      <div className="rounded-xl bg-amber-50 p-2.5"><div className="text-[11px] text-amber-800">Cần chú ý</div><div className="text-lg font-bold text-amber-800">{attentionCount} đơn</div></div>
+                    </div>
+                    {staff.length > submittedStaff.length && (
+                      <div className="text-[11px] text-slate-600">
+                        Chưa nộp: {staff.filter(u => !submittedStaff.includes(u)).map(u => u.fullName).join(', ')}
+                      </div>
+                    )}
+                    <div className="flex flex-wrap gap-1.5 print:hidden">
+                      {[{ k: 'ALL', l: 'Tất cả' }, { k: 'ISSUE', l: 'Có vướng mắc' }, { k: 'ATTENTION', l: 'Cần chú ý' }].map(f => (
+                        <button key={f.k} onClick={() => setWeeklyFilter(f.k)} className={`px-3 py-1 rounded-full text-xs font-semibold border ${weeklyFilter === f.k ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-600 border-slate-300'}`}>
+                          {f.l}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {people.length === 0 && (
+                    <div className="bg-white border border-slate-200 rounded-2xl p-6 text-center text-xs text-slate-500 italic">Chưa có ai nộp báo cáo tuần này.</div>
+                  )}
+
+                  {people.map(rep => {
+                    const dirs = weekDirectives[rep.userId]?.directives || {};
+                    const list = (rep.items || [])
+                      .map(it => ({ it, order: orders.find(o => o.id === it.orderId) }))
+                      .map(x => ({ ...x, issue: !!(x.it.vuongMac || '').trim(), attention: !!(x.order && orderNeedsAttention(x.order)) }))
+                      .filter(x => weeklyFilter === 'ALL' || (weeklyFilter === 'ISSUE' ? x.issue : x.attention))
+                      .sort((a, b) => (b.issue - a.issue) || (b.attention - a.attention));
+                    if (list.length === 0) return null;
+                    return (
+                      <div key={rep.id} className="space-y-2">
+                        <div className="text-[11px] text-slate-600 px-1">
+                          <strong className="text-slate-800">{rep.userName}</strong> • {(rep.items || []).length} đơn • gửi {new Date(rep.submittedAt).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', weekday: 'short', day: '2-digit', month: '2-digit' })}
+                          {rep.updatedAt && rep.updatedAt !== rep.submittedAt && <> • <span className="text-blue-700">đã sửa lúc {new Date(rep.updatedAt).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', weekday: 'short', day: '2-digit', month: '2-digit' })}</span></>}
+                        </div>
+                        {list.map(({ it, order, issue, attention }) => {
+                          const dkey = `${rep.id}|${it.orderId}`;
+                          const dir = dirs[it.orderId];
+                          return (
+                            <div key={dkey} className="bg-white border border-slate-200 rounded-2xl p-3 shadow-2xs text-xs break-inside-avoid">
+                              <div className="flex items-start justify-between gap-2">
+                                <button
+                                  onClick={() => { if (order) { setActiveOrderId(order.id); setView('order_detail'); } }}
+                                  className="text-left font-bold text-slate-800 hover:text-blue-700"
+                                >
+                                  ĐH {order?.orderNumber || it.orderNumber || '(đã xoá)'}{order?.cvNumber ? ` • ${order.cvNumber}` : ''}
+                                </button>
+                                {issue ? (
+                                  <span className="shrink-0 px-2 py-0.5 rounded-lg bg-red-50 text-red-700 text-[10px] font-bold border border-red-200">Vướng mắc</span>
+                                ) : attention ? (
+                                  <span className="shrink-0 px-2 py-0.5 rounded-lg bg-amber-50 text-amber-800 text-[10px] font-bold border border-amber-200">Cần chú ý</span>
+                                ) : (
+                                  <span className="shrink-0 px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-700 text-[10px] font-bold border border-emerald-200">Đúng tiến độ</span>
+                                )}
+                              </div>
+                              {order && renderProgress(order)}
+                              <div className="mt-2 space-y-0.5 text-[12px]">
+                                <div><span className="text-slate-500">Tuần qua:</span> {it.ketQua || '---'}</div>
+                                <div><span className="text-slate-500">Tuần này:</span> {it.keHoach || '---'}</div>
+                              </div>
+                              {issue && <div className="mt-1.5 px-2 py-1.5 rounded-lg bg-red-50 text-red-700 text-[12px]">{it.vuongMac}</div>}
+                              {order && renderContracts(order)}
+                              {dir && directiveEdit.key !== dkey && (
+                                <div className="mt-2 px-2 py-1.5 rounded-lg bg-blue-50 border border-blue-200 text-[12px] text-blue-900">
+                                  <strong>Chỉ đạo:</strong> {dir.text}
+                                </div>
+                              )}
+                              {directiveEdit.key === dkey ? (
+                                <div className="mt-2 space-y-1.5 print:hidden">
+                                  <textarea
+                                    rows={2}
+                                    autoFocus
+                                    value={directiveEdit.text}
+                                    onChange={e => setDirectiveEdit({ key: dkey, text: e.target.value })}
+                                    placeholder="Ý kiến chỉ đạo cho đơn hàng này..."
+                                    className="w-full border border-slate-300 rounded-lg px-2 py-1.5 text-[12px]"
+                                  />
+                                  <div className="flex justify-end gap-1.5">
+                                    <button onClick={() => setDirectiveEdit({ key: null, text: '' })} className="px-3 py-1.5 rounded-lg bg-slate-100 font-semibold">Huỷ</button>
+                                    <button onClick={() => handleSaveDirective(rep, it, directiveEdit.text)} className="px-3 py-1.5 rounded-lg bg-blue-600 text-white font-semibold">Gửi chỉ đạo</button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <div className="flex gap-1.5 mt-2 print:hidden">
+                                  {order && (
+                                    <button onClick={() => { setActiveOrderId(order.id); setView('order_detail'); }} className="flex-1 inline-flex items-center justify-center gap-1 h-8 rounded-lg border border-slate-300 font-semibold text-slate-700">
+                                      <FileText size={13} /> Hồ sơ ĐH ({docsCount(order)})
+                                    </button>
+                                  )}
+                                  <button onClick={() => setDirectiveEdit({ key: dkey, text: dir?.text || '' })} className="flex-1 inline-flex items-center justify-center gap-1 h-8 rounded-lg border border-slate-300 font-semibold text-slate-700">
+                                    <Send size={13} /> {dir ? 'Sửa chỉ đạo' : 'Chỉ đạo'}
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })();
+
+            // ===== PHẦN NHÂN VIÊN: LẬP BÁO CÁO CỦA TÔI =====
+            const editor = (
+              <div className="space-y-3 print:hidden">
+                <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs space-y-2">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <h2 className="text-sm font-bold text-slate-800">Báo cáo của tôi — tuần {fmtD(weekStart)} – {fmtD(weekEnd)}</h2>
+                      <p className="text-[11px] text-slate-500">
+                        {myReport
+                          ? <>Đã gửi lúc {new Date(myReport.submittedAt).toLocaleString('vi-VN')}{myReport.updatedAt !== myReport.submittedAt ? `, sửa lần cuối ${new Date(myReport.updatedAt).toLocaleString('vi-VN')}` : ''}. Sửa thoải mái đến 13h00 thứ Năm.</>
+                          : 'Tích các đơn hàng muốn báo cáo, kiểm tra nội dung rồi bấm Gửi. Báo cáo tự xoá lúc 13h00 thứ Năm.'}
+                      </p>
+                    </div>
+                    <button
+                      onClick={handleSaveWeeklyReport}
+                      disabled={!draftDirty && !!myReport}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold"
+                    >
+                      <Send size={14} /> {myReport ? (draftDirty ? 'Cập nhật báo cáo' : 'Đã gửi') : 'Gửi báo cáo'}
+                    </button>
+                  </div>
+                  {draftDirty && myReport && <div className="text-[11px] text-amber-700 font-semibold">Có thay đổi chưa gửi — bấm "Cập nhật báo cáo".</div>}
+                </div>
+
+                {draftItems.map(it => {
+                  const order = orders.find(o => o.id === it.orderId);
+                  const dir = myDirectives[it.orderId];
+                  return (
+                    <div key={it.orderId} className="bg-white border border-emerald-200 rounded-2xl p-3 shadow-2xs text-xs space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="font-bold text-slate-800">ĐH {order?.orderNumber || it.orderNumber}{order?.cvNumber ? ` • ${order.cvNumber}` : ''}</div>
+                        <button onClick={() => order && toggleWeeklyOrder(order)} className="text-[11px] text-red-600 font-semibold">Bỏ khỏi báo cáo</button>
+                      </div>
+                      {order && renderProgress(order)}
+                      {order && renderContracts(order)}
+                      {dir && <div className="px-2 py-1.5 rounded-lg bg-blue-50 border border-blue-200 text-[12px] text-blue-900"><strong>Chỉ đạo của {dir.by}:</strong> {dir.text}</div>}
+                      <label className="block">
+                        <span className="text-[11px] font-semibold text-slate-600">Kết quả tuần qua</span>
+                        <textarea rows={2} value={it.ketQua} onChange={e => updateWeeklyItem(it.orderId, 'ketQua', e.target.value)} className="w-full border border-slate-300 rounded-lg px-2 py-1.5 text-[12px]" />
+                      </label>
+                      <label className="block">
+                        <span className="text-[11px] font-semibold text-slate-600">Kế hoạch tuần này</span>
+                        <textarea rows={2} value={it.keHoach} onChange={e => updateWeeklyItem(it.orderId, 'keHoach', e.target.value)} className="w-full border border-slate-300 rounded-lg px-2 py-1.5 text-[12px]" />
+                      </label>
+                      <label className="block">
+                        <span className="text-[11px] font-semibold text-red-700">Vướng mắc, đề xuất (để trống nếu không có)</span>
+                        <textarea rows={2} value={it.vuongMac} onChange={e => updateWeeklyItem(it.orderId, 'vuongMac', e.target.value)} className="w-full border border-red-200 rounded-lg px-2 py-1.5 text-[12px]" />
+                      </label>
+                    </div>
+                  );
+                })}
+
+                <div className="bg-white border border-slate-200 rounded-2xl p-3 shadow-2xs space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-bold text-slate-800">Đơn hàng của tôi ({myOrders.length}) — tích để đưa vào báo cáo</div>
+                    <input
+                      type="text"
+                      value={orderSearchQuery}
+                      onChange={e => setOrderSearchQuery(e.target.value)}
+                      placeholder="Tìm số ĐH, số CV..."
+                      className="border border-slate-300 rounded-lg px-2 py-1 text-xs w-40"
+                    />
+                  </div>
+                  <div className="divide-y divide-slate-100 max-h-[50vh] overflow-y-auto">
+                    {myOrders.length === 0 && <div className="py-4 text-center text-xs text-slate-500 italic">Bạn chưa có đơn hàng nào.</div>}
+                    {myOrders.map(o => {
+                      const checked = draftItems.some(it => it.orderId === o.id);
+                      const st = calculateOrderStage(o);
+                      return (
+                        <label key={o.id} className={`flex items-center gap-2.5 py-2 px-1 cursor-pointer text-xs ${checked ? 'bg-emerald-50/60' : ''}`}>
+                          <input type="checkbox" checked={checked} onChange={() => toggleWeeklyOrder(o)} className="w-4 h-4 accent-emerald-600" />
+                          <div className="min-w-0 flex-1">
+                            <div className="font-semibold text-slate-800">ĐH {o.orderNumber || '---'}{o.cvNumber ? ` • ${o.cvNumber}` : ''}</div>
+                            <div className="text-[11px] text-slate-500 truncate">{st.label}</div>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            );
+
+            return (
+              <div className="max-w-3xl mx-auto space-y-4 pb-10">
+                {isAdmin && summary}
+                {isAdmin && <div className="pt-2 text-xs font-bold text-slate-500 uppercase tracking-wide print:hidden">Báo cáo của riêng tôi</div>}
+                {editor}
+              </div>
+            );
+          })()}
+
           {/* VIEW 5: QUẢN LÝ GIAO VIỆC */}
           {view === 'tasks' && !activeTask && (
             <div className="max-w-7xl mx-auto space-y-3">
               <div className="bg-white border border-slate-200 rounded-2xl p-3 flex flex-col lg:flex-row gap-2.5 justify-between items-stretch lg:items-center shadow-2xs">
                 <div className="flex flex-wrap items-center gap-2 flex-1">
-                  {currentUser?.role === 'ADMIN' && (
-                    <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200">
-                      <button
-                        onClick={() => setTaskTab('ALL')}
-                        className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors ${taskTab === 'ALL' ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'}`}
-                      >
-                        Tất cả việc đã giao
-                      </button>
-                      <button
-                        onClick={() => setTaskTab('MY_TASKS')}
-                        className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors ${taskTab === 'MY_TASKS' ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'}`}
-                      >
-                        Công việc được giao cho tôi
-                      </button>
-                    </div>
-                  )}
+                  <div className="flex flex-wrap bg-slate-100 p-1 rounded-xl border border-slate-200">
+                    <button
+                      onClick={() => setTaskTab('ALL')}
+                      className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors ${taskTab === 'ALL' ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'}`}
+                    >
+                      {currentUser?.role === 'ADMIN' ? 'Tất cả công việc' : 'Tất cả việc của tôi'}
+                    </button>
+                    <button
+                      onClick={() => setTaskTab('MY_TASKS')}
+                      className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors ${taskTab === 'MY_TASKS' ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'}`}
+                    >
+                      Được giao cho tôi
+                    </button>
+                    <button
+                      onClick={() => setTaskTab('SELF')}
+                      className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors ${taskTab === 'SELF' ? 'bg-amber-500 text-slate-900 shadow-2xs' : 'text-slate-600 hover:text-slate-900'}`}
+                    >
+                      Tôi tự đặt ({selfTaskCount})
+                    </button>
+                  </div>
 
                   <div className="relative flex-1 min-w-[200px] max-w-xs">
                     <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -4350,8 +5997,19 @@ export default function App() {
                           >
                             <td className="px-4 py-3 text-slate-500">{idx + 1}</td>
                             <td className="px-4 py-3">
-                              <div className="font-bold text-slate-800">{task.title}</div>
+                              <div className="font-bold text-slate-800 flex items-center gap-1.5">
+                                {isSelfTask(task) && (
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300 text-[9px] font-bold shrink-0">Tự đặt</span>
+                                )}
+                                <span>{task.title}</span>
+                              </div>
                               <div className="text-[11px] text-slate-500 truncate max-w-md mt-0.5">{task.description}</div>
+                              {task.remindAt && overallKey !== 'COMPLETED' && (
+                                <div className="text-[10px] text-amber-700 font-semibold mt-0.5">
+                                  ⏰ Nhắc: {formatDateTime(task.remindAt)}
+                                  {task.remindRepeat && task.remindRepeat !== 'NONE' ? ` • ${REMIND_REPEAT_LABELS[task.remindRepeat]}` : ''}
+                                </div>
+                              )}
                             </td>
                             <td className="px-4 py-3 text-slate-700 font-medium">
                               {activeSubs.map(s => s.assigneeName).join(', ') || '---'}
@@ -4386,7 +6044,7 @@ export default function App() {
                       {filteredTasks.length === 0 && (
                         <tr>
                           <td colSpan={7} className="text-center py-12 text-slate-400 text-xs">
-                            Chưa có công việc nào phù hợp. Nhấn <strong>"+ {currentUser?.role === 'ADMIN' ? 'Giao việc' : 'Đặt nhắc nhở'}"</strong> ở góc trên bên phải để thêm việc mới.
+                            Chưa có công việc nào phù hợp. Nhấn <strong>"Tự nhắc việc"</strong>{currentUser?.role === 'ADMIN' ? <> hoặc <strong>"+ Giao việc"</strong></> : null} ở góc trên bên phải để thêm việc mới.
                           </td>
                         </tr>
                       )}
@@ -4402,33 +6060,34 @@ export default function App() {
             const overallKey = getEffectiveTaskStatus(activeTask);
             const overallMeta = TASK_STATUS_META[overallKey] || TASK_STATUS_META.IN_PROGRESS;
             const isAdmin = currentUser?.role === 'ADMIN';
+            const selfTask = isSelfTask(activeTask);
+            const manageable = canManageTask(activeTask);
 
             return (
               <div className="max-w-5xl mx-auto space-y-4 pb-8">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <button
-                    onClick={() => setActiveTaskId(null)}
-                    className="flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 bg-white border border-slate-200 px-3 py-1.5 rounded-xl shadow-2xs"
+                    onClick={() => goBack('tasks')}
+                    className="flex items-center gap-1.5 text-sm font-bold text-white bg-blue-600 hover:bg-blue-500 active:scale-95 px-4 py-2.5 rounded-xl shadow-md transition-all"
                   >
-                    <ChevronLeft size={15} /> Quay lại danh sách giao việc
+                    <ChevronLeft size={20} /> Quay lại danh sách công việc
                   </button>
 
-                  {isAdmin && (
-                    <button
-                      onClick={() => setConfirmDialog({
-                        title: 'Xóa công việc',
-                        message: 'Bạn có chắc chắn muốn xóa toàn bộ công việc và lịch sử xử lý này?',
-                        onConfirm: () => {
-                          setTasks(prev => prev.filter(t => t.id !== activeTask.id));
-                          setActiveTaskId(null);
-                          setConfirmDialog(null);
-                          showToast('Đã xóa công việc!', 'info');
-                        }
-                      })}
-                      className="flex items-center gap-1.5 text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-100 border border-red-200 px-3 py-1.5 rounded-xl"
-                    >
-                      <Trash2 size={14} /> Xóa công việc
-                    </button>
+                  {manageable && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        onClick={() => openEditTaskModal(activeTask)}
+                        className="flex items-center gap-1.5 text-xs font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-3 py-1.5 rounded-xl"
+                      >
+                        <Edit size={14} /> Sửa / Đặt lại nhắc nhở
+                      </button>
+                      <button
+                        onClick={() => handleDeleteTask(activeTask)}
+                        className="flex items-center gap-1.5 text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-100 border border-red-200 px-3 py-1.5 rounded-xl"
+                      >
+                        <Trash2 size={14} /> Xóa công việc
+                      </button>
+                    </div>
                   )}
                 </div>
 
@@ -4439,11 +6098,27 @@ export default function App() {
                         <span>{overallMeta.icon}</span>
                         <span>Trạng thái tổng thể: {overallMeta.label}</span>
                       </span>
+                      {selfTask && (
+                        <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
+                          Việc cá nhân tự đặt
+                        </span>
+                      )}
                       <h2 className="text-lg font-bold text-slate-900 mt-2">{activeTask.title}</h2>
                     </div>
                     <div className="text-xs text-slate-500 text-right">
-                      <div>Người giao: <strong className="text-slate-800">{activeTask.createdByName}</strong></div>
+                      <div>{selfTask ? 'Người tạo' : 'Người giao'}: <strong className="text-slate-800">{activeTask.createdByName}</strong></div>
                       <div className="mt-1">Thời hạn: <strong className="text-amber-700">{formatDate(activeTask.startDate)} → {formatDate(activeTask.dueDate)}</strong></div>
+                      <div className="mt-1">
+                        Nhắc nhở:{' '}
+                        {activeTask.remindAt ? (
+                          <strong className="text-blue-700">
+                            ⏰ {formatDateTime(activeTask.remindAt)}
+                            {activeTask.remindRepeat && activeTask.remindRepeat !== 'NONE' ? ` (${REMIND_REPEAT_LABELS[activeTask.remindRepeat]})` : ''}
+                          </strong>
+                        ) : (
+                          <span className="italic">Chỉ nhắc theo hạn (trước 1 ngày &amp; đúng ngày hạn)</span>
+                        )}
+                      </div>
                     </div>
                   </div>
                   <div className="text-xs text-slate-700 bg-slate-50 p-3.5 rounded-xl border border-slate-200 leading-relaxed whitespace-pre-line">
@@ -4456,7 +6131,8 @@ export default function App() {
                   <div className="space-y-3">
                     {(activeTask.subtasks || []).map(st => {
                       const effKey = getEffectiveSubtaskStatus(st, activeTask.dueDate);
-                      const stMeta = TASK_STATUS_META[effKey] || TASK_STATUS_META.IN_PROGRESS;
+                      const baseMeta = TASK_STATUS_META[effKey] || TASK_STATUS_META.IN_PROGRESS;
+                      const stMeta = selfTask && effKey === 'APPROVED' ? { ...baseMeta, label: 'Đã hoàn thành' } : baseMeta;
                       const isMySubtask = st.assigneeId === currentUser?.id;
                       const isTransferred = st.status === 'TRANSFERRED';
 
@@ -4478,6 +6154,14 @@ export default function App() {
 
                             {!isTransferred && isMySubtask && st.status !== 'APPROVED' && (
                               <div className="flex flex-wrap items-center gap-2">
+                                {selfTask && (
+                                  <button
+                                    onClick={() => handleSaveSubtaskProgress(activeTask.id, { ...st, completedDate: getToday() }, true)}
+                                    className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
+                                  >
+                                    <Check size={13} /> Đánh dấu hoàn thành
+                                  </button>
+                                )}
                                 <button
                                   onClick={() => setSubtaskUpdateModal({
                                     open: true,
@@ -4486,12 +6170,21 @@ export default function App() {
                                   })}
                                   className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold"
                                 >
-                                  <Send size={13} /> Cập nhật / Gửi kết quả
+                                  <Send size={13} /> {selfTask ? 'Ghi chú kết quả' : 'Cập nhật / Gửi kết quả'}
                                 </button>
                               </div>
                             )}
 
-                            {!isTransferred && isAdmin && (
+                            {!isTransferred && selfTask && isMySubtask && st.status === 'APPROVED' && (
+                              <button
+                                onClick={() => handleReopenSelfTask(activeTask.id, st)}
+                                className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-semibold"
+                              >
+                                <RotateCcw size={13} /> Mở lại
+                              </button>
+                            )}
+
+                            {!isTransferred && isAdmin && !selfTask && (
                               <div className="flex flex-wrap items-center gap-2">
                                 {st.status !== 'APPROVED' && (
                                   <>
@@ -5205,14 +6898,18 @@ export default function App() {
           <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl">
             <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
               <h3 className="text-sm font-bold text-slate-800">
-                {currentUser?.role === 'ADMIN' ? 'Giao việc mới (hoặc tự đặt nhắc nhở)' : 'Tự tạo công việc / Đặt nhắc nhở cá nhân'}
+                {taskModal.data.id
+                  ? 'Sửa công việc / Đặt lại nhắc nhở'
+                  : (taskModal.data.assigneeIds.length === 1 && taskModal.data.assigneeIds[0] === currentUser?.id)
+                    ? 'Tự giao việc / Đặt nhắc nhở cho bản thân'
+                    : 'Giao việc mới'}
               </h3>
               <button onClick={() => setTaskModal({ open: false, data: null })} className="text-slate-400 hover:text-slate-700"><X size={18} /></button>
             </div>
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                handleCreateTask(taskModal.data);
+                handleSaveTask(taskModal.data);
               }}
               className="p-5 space-y-3 text-xs max-h-[85vh] overflow-y-auto"
             >
@@ -5229,9 +6926,8 @@ export default function App() {
               </div>
 
               <div>
-                <label className="block text-slate-700 font-semibold mb-1">Nội dung yêu cầu chi tiết *</label>
+                <label className="block text-slate-700 font-semibold mb-1">Nội dung chi tiết</label>
                 <textarea
-                  required
                   rows="3"
                   placeholder="Nhập nội dung công việc, yêu cầu chất lượng, đầu mục cần bàn giao..."
                   value={taskModal.data.description}
@@ -5263,6 +6959,84 @@ export default function App() {
                 </div>
               </div>
 
+              {/* NHẮC NHỞ */}
+              {(() => {
+                const d = taskModal.data;
+                const setD = (patch) => setTaskModal({ ...taskModal, data: { ...d, ...patch } });
+                const at = (dateStr, hh, mm = 0) => {
+                  if (!dateStr) return '';
+                  const [y, mo, da] = dateStr.split('-').map(Number);
+                  return toLocalDateTimeInput(new Date(y, mo - 1, da, hh, mm));
+                };
+                const tomorrow = (() => { const x = new Date(); x.setDate(x.getDate() + 1); return toLocalDateTimeInput(new Date(x.getFullYear(), x.getMonth(), x.getDate(), 8, 0)); })();
+                const dayBeforeDue = (() => {
+                  if (!d.dueDate) return '';
+                  const [y, mo, da] = d.dueDate.split('-').map(Number);
+                  return toLocalDateTimeInput(new Date(y, mo - 1, da - 1, 8, 0));
+                })();
+                const presets = [
+                  { label: 'Sau 1 giờ', value: toLocalDateTimeInput(new Date(Date.now() + 3600 * 1000)) },
+                  { label: '8h sáng mai', value: tomorrow },
+                  { label: '8h trước hạn 1 ngày', value: dayBeforeDue },
+                  { label: '8h ngày hạn', value: at(d.dueDate, 8) }
+                ].filter(p => p.value);
+                return (
+                  <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2">
+                    <div className="flex items-center gap-1.5 font-bold text-amber-900">
+                      <Bell size={13} className="text-amber-600" />
+                      <span>Nhắc nhở (không bắt buộc)</span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {presets.map(p => (
+                        <button
+                          key={p.label}
+                          type="button"
+                          onClick={() => setD({ remindAt: p.value })}
+                          className={`px-2 py-1 rounded-lg text-[11px] font-semibold border ${d.remindAt === p.value ? 'bg-amber-500 text-slate-900 border-amber-500' : 'bg-white text-amber-800 border-amber-300 hover:bg-amber-100'}`}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                      {d.remindAt && (
+                        <button
+                          type="button"
+                          onClick={() => setD({ remindAt: '', remindRepeat: 'NONE' })}
+                          className="px-2 py-1 rounded-lg text-[11px] font-semibold border bg-white text-red-600 border-red-200 hover:bg-red-50"
+                        >
+                          Bỏ nhắc
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[11px] text-slate-700 font-semibold mb-0.5">Nhắc lúc</label>
+                        <input
+                          type="datetime-local"
+                          value={d.remindAt || ''}
+                          onChange={e => setD({ remindAt: e.target.value })}
+                          className="w-full bg-white border border-amber-300 rounded-lg px-2 py-1.5 text-slate-900 focus:border-amber-500 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-slate-700 font-semibold mb-0.5">Lặp lại</label>
+                        <select
+                          disabled={!d.remindAt}
+                          value={d.remindRepeat || 'NONE'}
+                          onChange={e => setD({ remindRepeat: e.target.value })}
+                          className="w-full bg-white border border-amber-300 rounded-lg px-2 py-1.5 text-slate-900 disabled:opacity-50"
+                        >
+                          {Object.entries(REMIND_REPEAT_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                        </select>
+                      </div>
+                    </div>
+                    <p className="text-[10px] text-slate-600 leading-relaxed">
+                      Ngoài giờ nhắc trên, hệ thống tự nhắc <strong>trước hạn 1 ngày</strong> và <strong>đúng ngày hạn</strong>. Thông báo hiện ở chuông 🔔 và trên màn hình máy tính khi web SMART VẬT TƯ đang mở.
+                    </p>
+                  </div>
+                );
+              })()}
+
+              {!taskModal.data.id && (
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="block text-slate-700 font-semibold">
@@ -5318,13 +7092,18 @@ export default function App() {
                   })}
                 </div>
               </div>
+              )}
 
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
                 <button type="button" onClick={() => setTaskModal({ open: false, data: null })} className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium">
                   Hủy
                 </button>
                 <button type="submit" className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">
-                  Giao việc &amp; Gửi thông báo
+                  {taskModal.data.id
+                    ? 'Lưu thay đổi'
+                    : (taskModal.data.assigneeIds.length === 1 && taskModal.data.assigneeIds[0] === currentUser?.id)
+                      ? 'Lưu việc & Đặt nhắc nhở'
+                      : 'Giao việc & Gửi thông báo'}
                 </button>
               </div>
             </form>
@@ -5415,7 +7194,9 @@ export default function App() {
                   onClick={() => handleSaveSubtaskProgress(subtaskUpdateModal.taskId, subtaskUpdateModal.subtask, true)}
                   className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
                 >
-                  Gửi kết quả hoàn thành (Chờ duyệt)
+                  {isSelfTask(tasks.find(t => t.id === subtaskUpdateModal.taskId))
+                    ? 'Lưu & Đánh dấu hoàn thành'
+                    : 'Gửi kết quả hoàn thành (Chờ duyệt)'}
                 </button>
               </div>
             </div>
@@ -5506,6 +7287,9 @@ export default function App() {
       {/* MODAL 1: THÊM / SỬA HỢP ĐỒNG (CÓ THUẾ VAT & GỢI Ý 2 ĐỐI TÁC) */}
       {contractModal.open && (() => {
         const d = contractModal.data;
+        const liveContractDup = (d?.code || '').trim()
+          ? contracts.find(c => c.id !== d.id && normalizeContractNo(c.code) === normalizeContractNo(d.code))
+          : null;
         const vb = getVatBreakdown(d);
         const q = (d.partner || '').trim().toLowerCase();
         const partnerSuggestions = existingPartners
@@ -5544,8 +7328,8 @@ export default function App() {
                       type="text"
                       placeholder="VD: 125 (tự gắn /HĐ-TCS-KH)"
                       value={d.code}
-                      onChange={e => setContractModal({ ...contractModal, data: { ...d, code: e.target.value } })}
-                      className="w-full bg-slate-50 border border-slate-300 rounded-l-xl px-3 py-2 text-slate-900 font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
+                      onChange={e => setContractModal({ ...contractModal, codeError: '', data: { ...d, code: e.target.value } })}
+                      className={`w-full bg-slate-50 border rounded-l-xl px-3 py-2 text-slate-900 font-mono focus:bg-white focus:outline-none ${(contractModal.codeError || liveContractDup) ? 'border-red-500' : 'border-slate-300 focus:border-blue-500'}`}
                     />
                     {!/\/HĐ-TCS-KH$/i.test((d.code || '').trim()) && (
                       <span className="px-2.5 py-2 bg-slate-200 border border-l-0 border-slate-300 rounded-r-xl text-[11px] font-mono font-bold text-slate-700 shrink-0">
@@ -5553,6 +7337,11 @@ export default function App() {
                       </span>
                     )}
                   </div>
+                  {(contractModal.codeError || liveContractDup) && (
+                    <p className="text-[11px] text-red-600 mt-1">
+                      {contractModal.codeError || `Số hợp đồng ${formatContractCode(d.code)} đã tồn tại${liveContractDup.partner ? ` (NCC: ${liveContractDup.partner})` : ''}!`}
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -6078,12 +7867,16 @@ export default function App() {
                 />
               </div>
               <div>
-                <label className="block text-slate-700 font-semibold mb-1">Mật khẩu *</label>
+                <label className="block text-slate-700 font-semibold mb-1">
+                  {userModal.data?.id ? 'Mật khẩu mới (để trống nếu không đổi)' : 'Mật khẩu * (ít nhất 6 ký tự)'}
+                </label>
                 <div className="relative">
                   <input
-                    required
+                    required={!userModal.data?.id}
+                    minLength={userModal.data?.id ? undefined : 6}
                     type={modalShowPassword ? 'text' : 'password'}
-                    placeholder="Nhập mật khẩu đăng nhập"
+                    autoComplete="new-password"
+                    placeholder={userModal.data?.id ? 'Để trống = giữ mật khẩu cũ' : 'Nhập mật khẩu đăng nhập'}
                     value={userModal.data.password || ''}
                     onChange={e => setUserModal({ ...userModal, data: { ...userModal.data, password: e.target.value } })}
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-3 pr-9 py-2 text-slate-900 font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
@@ -6180,7 +7973,7 @@ export default function App() {
                   <input
                     required
                     type="text"
-                    placeholder="Nhập mật khẩu mới (tối thiểu 3 ký tự)"
+                    placeholder="Nhập mật khẩu mới (tối thiểu 6 ký tự)"
                     value={passwordModal.newPassword}
                     onChange={e => setPasswordModal({ ...passwordModal, newPassword: e.target.value })}
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
@@ -6250,8 +8043,9 @@ export default function App() {
                       placeholder="Nhập số CV (có thể nhập nhiều số)"
                       value={orderModal.data.cvNumber}
                       onChange={e => updateOrderField('cvNumber', e.target.value)}
-                      className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:border-blue-500 focus:outline-none"
+                      className={`w-full bg-white border rounded-xl px-3 py-2 text-slate-900 font-mono focus:outline-none ${orderModal.errors.cvNumber ? 'border-red-500' : 'border-slate-300 focus:border-blue-500'}`}
                     />
+                    {orderModal.errors.cvNumber && <p className="text-[11px] text-red-600 mt-1">{orderModal.errors.cvNumber}</p>}
                   </div>
                   <div>
                     <label className="block text-slate-700 font-semibold mb-1">2. Ngày CV (có thể gõ nhiều ngày)</label>
@@ -6335,13 +8129,29 @@ export default function App() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-slate-700 font-semibold mb-1">8a. Số Quyết định phê duyệt</label>
-                    <input
-                      type="text"
-                      placeholder="Nhập số Quyết định"
-                      value={orderModal.data.decisionNumber}
-                      onChange={e => updateOrderField('decisionNumber', e.target.value)}
-                      className={`w-full bg-white border rounded-xl px-3 py-2 text-slate-900 font-mono focus:outline-none ${orderModal.errors.decisionNumber ? 'border-red-500' : 'border-slate-300 focus:border-blue-500'}`}
-                    />
+                    <div className="flex items-stretch">
+                      <input
+                        type="text"
+                        placeholder="VD: 1410/QĐ-TCS-VT — hoặc bấm Cấp số"
+                        value={orderModal.data.decisionNumber}
+                        onChange={e => updateOrderField('decisionNumber', e.target.value)}
+                        className={`w-full bg-white border rounded-l-xl px-3 py-2 text-slate-900 font-mono focus:outline-none ${orderModal.errors.decisionNumber ? 'border-red-500' : 'border-slate-300 focus:border-blue-500'}`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => openTakeNumber('QD', {
+                          label: 'Số Quyết định phê duyệt',
+                          date: orderModal.data.decisionDate,
+                          currentValue: orderModal.data.decisionNumber,
+                          applyNumber: (v) => updateOrderField('decisionNumber', v),
+                          applyDate: (d) => updateOrderField('decisionDate', d)
+                        })}
+                        title="Cấp số Quyết định tiếp theo — xem số gần nhất và ngày của nó"
+                        className="shrink-0 inline-flex items-center gap-1 px-2.5 rounded-r-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold border border-emerald-600"
+                      >
+                        <FileDigit size={13} /> Cấp số
+                      </button>
+                    </div>
                     {orderModal.errors.decisionNumber && <p className="text-[11px] text-red-600 mt-1">{orderModal.errors.decisionNumber}</p>}
                   </div>
                   <div>
@@ -6419,14 +8229,30 @@ export default function App() {
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
-                        <label className="block text-slate-700 font-semibold mb-1">Số Thư mời</label>
-                        <input
-                          type="text"
-                          placeholder="Nhập số Thư mời"
-                          value={round.invitationNumber}
-                          onChange={e => updateOrderRoundField(rIdx, 'invitationNumber', e.target.value)}
-                          className={`w-full bg-white border rounded-xl px-3 py-2 text-slate-900 font-mono focus:outline-none ${orderModal.errors[`round_${rIdx}_invitationNumber`] ? 'border-red-500' : 'border-slate-300 focus:border-blue-500'}`}
-                        />
+                        <label className="block text-slate-700 font-semibold mb-1">Số Thư mời chào giá</label>
+                        <div className="flex items-stretch">
+                          <input
+                            type="text"
+                            placeholder="VD: 111/TM-TCS-VT"
+                            value={round.invitationNumber}
+                            onChange={e => updateOrderRoundField(rIdx, 'invitationNumber', e.target.value)}
+                            className={`w-full bg-white border rounded-l-xl px-3 py-2 text-slate-900 font-mono focus:outline-none ${orderModal.errors[`round_${rIdx}_invitationNumber`] ? 'border-red-500' : 'border-slate-300 focus:border-blue-500'}`}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => openTakeNumber('TM', {
+                              label: `Số Thư mời chào giá${round.name ? ' — ' + round.name : ''}`,
+                              date: round.invitationDate,
+                              currentValue: round.invitationNumber,
+                              applyNumber: (v) => updateOrderRoundField(rIdx, 'invitationNumber', v),
+                              applyDate: (d) => updateOrderRoundField(rIdx, 'invitationDate', d)
+                            })}
+                            title="Cấp số Thư mời tiếp theo — xem số gần nhất và ngày của nó"
+                            className="shrink-0 inline-flex items-center gap-1 px-2.5 rounded-r-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold border border-emerald-600"
+                          >
+                            <FileDigit size={13} /> Cấp số
+                          </button>
+                        </div>
                         {orderModal.errors[`round_${rIdx}_invitationNumber`] && (
                           <p className="text-[11px] text-red-600 mt-1">{orderModal.errors[`round_${rIdx}_invitationNumber`]}</p>
                         )}
@@ -6465,8 +8291,11 @@ export default function App() {
                           placeholder="Số QĐ lựa chọn nhà cung cấp"
                           value={round.supplierDecisionNumber}
                           onChange={e => updateOrderRoundField(rIdx, 'supplierDecisionNumber', e.target.value)}
-                          className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:border-blue-500 focus:outline-none"
+                          className={`w-full bg-white border rounded-xl px-3 py-2 text-slate-900 font-mono focus:outline-none ${orderModal.errors[`round_${rIdx}_supplierDecisionNumber`] ? 'border-red-500' : 'border-slate-300 focus:border-blue-500'}`}
                         />
+                        {orderModal.errors[`round_${rIdx}_supplierDecisionNumber`] && (
+                          <p className="text-[11px] text-red-600 mt-1">{orderModal.errors[`round_${rIdx}_supplierDecisionNumber`]}</p>
+                        )}
                       </div>
                       <div>
                         <label className="block text-slate-700 font-semibold mb-1">Ngày QĐ LC NCC</label>
@@ -6523,8 +8352,11 @@ export default function App() {
                                   placeholder="VD: 125"
                                   value={rc.contractNumber || ''}
                                   onChange={e => updateContractInOrderRound(rIdx, cIdx, 'contractNumber', e.target.value)}
-                                  className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900"
+                                  className={`w-full bg-white border rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900 ${orderModal.errors[`round_${rIdx}_contract_${cIdx}_contractNumber`] ? 'border-red-500' : 'border-slate-300'}`}
                                 />
+                                {orderModal.errors[`round_${rIdx}_contract_${cIdx}_contractNumber`] && (
+                                  <p className="text-[10px] text-red-600 mt-0.5">{orderModal.errors[`round_${rIdx}_contract_${cIdx}_contractNumber`]}</p>
+                                )}
                               </div>
                               <div className="sm:col-span-3">
                                 <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">Ngày Hợp đồng</label>
@@ -6581,139 +8413,430 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL QUẢN LÝ TỰ ĐỘNG SAO LƯU 14 NGÀY & KHÔI PHỤC (CHỈ ADMIN) */}
-      {backupModal.open && currentUser?.role === 'ADMIN' && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-xl overflow-hidden shadow-2xl">
-            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-              <div className="flex items-center gap-2">
-                <History size={16} className="text-amber-600" />
-                <h3 className="text-sm font-bold text-slate-800">Trung tâm Sao lưu Tự động &amp; Khôi phục Dữ liệu</h3>
+      {/* MODAL SỔ ĐĂNG KÝ SỐ QĐ PHÊ DUYỆT & THƯ MỜI CHÀO GIÁ */}
+      {/* HỘP CẤP SỐ: số gần nhất + ngày của nó */}
+      {numberModal.open && (() => {
+        const { type, label, date, latest, loading, busy, error, currentValue, loadedYear } = numberModal;
+        const latestN = latest ? Number(latest.n) : 0;
+        const previewN = latestN + 1;
+        const earlier = latest?.date && date && diffDays(date, latest.date) < 0;
+        const sourceText = !latest ? '' : latest.source === 'order'
+          ? `dùng ở đơn hàng ${latest.orderNumber || '(chưa có số)'}`
+          : latest.source === 'taken'
+            ? `${latest.userName || ''} đã bấm cấp, có thể chưa lưu vào đơn`
+            : 'số Admin chốt trong Sổ đăng ký số';
+        return (
+          <div className="fixed inset-0 z-[60] bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4" onClick={() => !busy && setNumberModal(prev => ({ ...prev, open: false }))}>
+            <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden text-sm" onClick={e => e.stopPropagation()}>
+              <div className="px-5 py-3 border-b border-slate-200 flex items-center gap-2 bg-emerald-50">
+                <FileDigit size={18} className="text-emerald-700" />
+                <h3 className="font-bold text-slate-900 flex-1">Cấp {label}</h3>
+                <button onClick={() => !busy && setNumberModal(prev => ({ ...prev, open: false }))} className="p-1 rounded-lg hover:bg-emerald-100 text-slate-500"><X size={18} /></button>
               </div>
-              <button onClick={() => setBackupModal({ open: false, snapshots: [], loading: false })} className="text-slate-400 hover:text-slate-700">
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="p-5 space-y-4 text-xs max-h-[82vh] overflow-y-auto">
-              <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-amber-50/70 border border-amber-200">
-                <div className="text-slate-700">
-                  <strong className="text-amber-900 block">Cơ chế tự động sao lưu kép đang hoạt động:</strong>
-                  <span className="text-[11px]">
-                    • Tự động chụp bản sao mỗi ngày lên Supabase (lưu 14 ngày gần nhất).
-                    <br />• Tự động tải file <code>.json</code> về máy Admin định kỳ 7 ngày/lần.
-                  </span>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    onClick={handleCreateSnapshotNow}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
-                  >
-                    <Cloud size={13} /> Chụp bản lưu ngay
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleManualBackup}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold"
-                  >
-                    <Download size={13} /> Tải file về máy
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => backupFileInputRef.current?.click()}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-white font-semibold"
-                  >
-                    <Upload size={13} /> Nạp từ file
-                  </button>
-                </div>
-              </div>
-
-              {/* KẾT NỐI ĐỒNG BỘ SAO LƯU TRỰC TIẾP LÊN GOOGLE DRIVE */}
-              <div className="p-3.5 rounded-xl bg-blue-50/70 border border-blue-200 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 font-bold text-blue-900">
-                    <HardDrive size={14} className="text-blue-600" />
-                    <span>Đồng bộ sao lưu trực tiếp lên Google Drive</span>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={drivePushing}
-                    onClick={handlePushToGoogleDriveNow}
-                    className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-semibold"
-                  >
-                    <HardDrive size={12} />
-                    <span>{drivePushing ? 'Đang gửi...' : 'Đẩy lên Google Drive ngay'}</span>
-                  </button>
-                </div>
-                <input
-                  type="url"
-                  placeholder="Dán URL Google Apps Script Web App (https://script.google.com/macros/s/.../exec)"
-                  value={driveWebhookUrl}
-                  onChange={(e) => handleSaveDriveWebhook(e.target.value)}
-                  className="w-full bg-white border border-blue-200 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-slate-800 focus:border-blue-500 focus:outline-none"
-                />
-                <p className="text-[10px] text-slate-600 leading-relaxed">
-                  Khi đã dán URL Web App, hệ thống sẽ tự động gửi 1 bản sao lưu <code>.json</code> lên thư mục Google Drive của bạn mỗi ngày (và bất cứ khi nào bấm <strong>Đẩy lên Google Drive ngay</strong>).
-                </p>
-              </div>
-
-              <div>
-                <h4 className="font-bold text-slate-700 mb-2">
-                  Các bản tự động sao lưu trên Supabase Cloud ({backupModal.snapshots.length}/14 ngày):
-                </h4>
-                {backupModal.loading ? (
-                  <div className="py-8 text-center text-slate-500">Đang tải danh sách bản sao lưu từ Supabase...</div>
-                ) : backupModal.snapshots.length === 0 ? (
-                  <div className="py-8 text-center text-slate-500 bg-slate-50 rounded-xl border border-slate-200">
-                    Chưa có bản sao lưu tự động nào trên Cloud. Hãy bấm <strong>"Chụp bản lưu ngay"</strong> ở trên.
-                  </div>
-                ) : (
-                  <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl overflow-hidden">
-                    {backupModal.snapshots.map(snap => (
-                      <div key={snap.date} className="p-3 bg-white hover:bg-slate-50 flex items-center justify-between gap-3">
-                        <div>
-                          <div className="font-bold text-slate-800 flex items-center gap-2">
-                            <span>Ngày {formatDate(snap.date)}</span>
-                            <span className="text-[10px] font-normal px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                              {snap.summary}
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-slate-500 mt-0.5">Thời điểm chụp: {snap.createdAt}</div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setConfirmDialog({
-                              title: `Khôi phục dữ liệu ngày ${formatDate(snap.date)}`,
-                              message: `Toàn bộ dữ liệu hiện tại sẽ được khôi phục về đúng trạng thái lúc ${snap.createdAt} (${snap.summary}). Bạn có chắc chắn?`,
-                              onConfirm: () => {
-                                const d = snap.data || {};
-                                if (Array.isArray(d.users) && d.users.length > 0) setUsers(d.users);
-                                if (Array.isArray(d.contracts)) setContracts(d.contracts);
-                                if (Array.isArray(d.suppliers)) setSuppliers(d.suppliers);
-                                if (Array.isArray(d.orders)) setOrders(d.orders);
-                                if (Array.isArray(d.tasks)) setTasks(d.tasks);
-                                if (Array.isArray(d.notifications)) setNotifications(d.notifications);
-                                setConfirmDialog(null);
-                                setBackupModal({ open: false, snapshots: [], loading: false });
-                                showToast(`Đã khôi phục thành công dữ liệu ngày ${formatDate(snap.date)}!`);
-                              }
-                            });
-                          }}
-                          className="px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 font-semibold shrink-0"
-                        >
-                          Khôi phục mốc này
-                        </button>
+              <div className="p-5 space-y-4">
+                <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+                  <div className="text-[11px] uppercase tracking-wide text-slate-500 font-semibold mb-1">Số gần nhất năm {loadedYear}</div>
+                  {loading ? (
+                    <div className="text-slate-500 flex items-center gap-2"><RefreshCw size={14} className="animate-spin" /> Đang lấy số mới nhất trên máy chủ…</div>
+                  ) : latest ? (
+                    <>
+                      <div className="flex items-baseline gap-2 flex-wrap">
+                        <span className="font-mono font-bold text-2xl text-slate-900">{latestN}</span>
+                        <span className="text-slate-700">ngày <strong>{latest.date ? formatDate(latest.date) : 'chưa ghi ngày'}</strong></span>
                       </div>
-                    ))}
+                      <div className="text-[12px] text-slate-500 mt-0.5">{sourceText}</div>
+                    </>
+                  ) : (
+                    <div className="text-slate-600">Chưa có số nào trong năm {loadedYear}. Số đầu tiên sẽ là <strong className="font-mono">1</strong>.</div>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-slate-700 font-semibold mb-1">Ngày của số mới</label>
+                  <input
+                    type="date"
+                    value={date}
+                    onChange={e => changeNumberDate(e.target.value)}
+                    className={`w-full bg-white border rounded-xl px-3 py-2 text-slate-900 focus:outline-none ${earlier ? 'border-amber-400' : 'border-slate-300 focus:border-emerald-500'}`}
+                  />
+                  {earlier && (
+                    <p className="text-[12px] text-amber-700 mt-1.5 flex items-start gap-1">
+                      <AlertCircle size={14} className="shrink-0 mt-0.5" />
+                      Ngày này sớm hơn ngày của số gần nhất ({formatDate(latest.date)}). Số cấp sau nên có ngày bằng hoặc sau ngày đó — kiểm tra lại trước khi cấp.
+                    </p>
+                  )}
+                  <p className="text-[11px] text-slate-500 mt-1">Mặc định lấy ngày của số gần nhất. Ngày này sẽ tự điền vào ô ngày của văn bản; mỗi năm đánh số lại từ 1.</p>
+                </div>
+
+                {!loading && (
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-emerald-900">
+                    Số sẽ cấp: <strong className="font-mono text-lg">{previewN}</strong>
+                    <span className="text-[11px] text-emerald-700 block">Nếu có người vừa lấy số trước thì máy chủ sẽ tự đẩy lên số kế tiếp.</span>
                   </div>
                 )}
+                {currentValue && String(currentValue).trim() && (
+                  <p className="text-[12px] text-slate-600">Ô này đang có số <span className="font-mono font-semibold">{parseSeriesNo(type, currentValue) ?? currentValue}</span> — cấp số mới sẽ thay số đó.</p>
+                )}
+                {error && <p className="text-[12px] text-red-600 font-semibold">{error}</p>}
               </div>
+              <div className="px-5 py-3 border-t border-slate-200 flex justify-end gap-2 bg-slate-50">
+                <button onClick={() => setNumberModal(prev => ({ ...prev, open: false }))} disabled={busy} className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 font-semibold text-slate-700">Huỷ</button>
+                <button onClick={confirmTakeNumber} disabled={busy || loading || !date} className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold inline-flex items-center gap-1.5">
+                  <FileDigit size={15} /> {busy ? 'Đang cấp…' : earlier ? 'Vẫn cấp số' : 'Cấp số'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {registryModal.open && (() => {
+        const { type, year, info } = registryModal;
+        const entries = collectSeriesEntries(type, orders).filter(e => e.year === Number(year)).sort((a, b) => a.n - b.n);
+        const lastNo = Number(info?.lastNo || 0);
+        const maxUsed = Math.max(Number(info?.maxUsed || 0), ...entries.map(e => e.n), 0);
+        const takenMap = new Map();
+        (info?.taken || []).forEach(t => {
+          const n = parseSeriesNo(type, t.number);
+          if (n !== null && yearOfDate(String(year)) === Number(year)) takenMap.set(n, t);
+        });
+        const countByN = {};
+        entries.forEach(e => { countByN[e.n] = (countByN[e.n] || 0) + 1; });
+        const firstN = Math.min(...[...entries.map(e => e.n), ...takenMap.keys()].filter(Boolean), Infinity);
+        const maxN = Math.max(maxUsed, ...takenMap.keys(), 0);
+        const rows = [];
+        let prevDate = '';
+        if (Number.isFinite(firstN)) {
+          for (let n = firstN; n <= maxN; n++) {
+            const list = entries.filter(e => e.n === n);
+            if (list.length > 0) {
+              list.forEach(e => {
+                const outOfOrder = prevDate && e.date && diffDays(e.date, prevDate) < 0;
+                rows.push({ kind: 'used', n, e, dup: countByN[n] > 1, outOfOrder });
+                if (e.date) prevDate = e.date;
+              });
+            } else if (takenMap.has(n)) {
+              rows.push({ kind: 'taken', n, t: takenMap.get(n) });
+            } else {
+              rows.push({ kind: 'gap', n });
+            }
+          }
+        }
+        const nextNo = Math.max(lastNo, maxUsed) + 1;
+        const gapCount = rows.filter(r => r.kind === 'gap').length;
+        const takenUnused = rows.filter(r => r.kind === 'taken').length;
+        const years = Array.from(new Set([new Date().getFullYear(), ...collectSeriesEntries(type, orders).map(e => e.year)])).sort((a, b) => b - a);
+
+        const exportCsv = () => {
+          const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+          const lines = [['STT', 'Số', 'Ngày', 'Đơn hàng', 'Đợt', 'Người tạo', 'Ghi chú'].map(esc).join(',')];
+          rows.forEach((r, i) => {
+            if (r.kind === 'used') lines.push([i + 1, r.e.raw, formatDate(r.e.date), r.e.orderNumber, r.e.roundName || '', r.e.createdByName, [r.dup ? 'Trùng số' : '', r.outOfOrder ? 'Ngày sớm hơn số trước' : ''].filter(Boolean).join('; ')].map(esc).join(','));
+            else if (r.kind === 'taken') lines.push([i + 1, formatSeriesNo(type, r.n), r.t.date ? formatDate(r.t.date) : '', '', '', r.t.userName, 'Đã cấp, chưa có đơn hàng dùng'].map(esc).join(','));
+            else lines.push([i + 1, formatSeriesNo(type, r.n), '', '', '', '', 'Số bỏ trống'].map(esc).join(','));
+          });
+          const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `So_dang_ky_${type}_${year}.csv`;
+          document.body.appendChild(a); a.click(); document.body.removeChild(a);
+          URL.revokeObjectURL(url);
+        };
+
+        return (
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden text-xs">
+              <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+                <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2"><ClipboardList size={16} /> Sổ đăng ký số</h3>
+                <button onClick={() => setRegistryModal(prev => ({ ...prev, open: false }))} className="text-slate-400 hover:text-slate-700"><X size={18} /></button>
+              </div>
+
+              <div className="px-5 py-3 border-b border-slate-200 flex flex-wrap items-center gap-2">
+                <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200">
+                  {['QD', 'TM'].map(t => (
+                    <button
+                      key={t}
+                      onClick={() => loadRegistryInfo(t, year)}
+                      className={`px-3 py-1 rounded-lg font-semibold ${type === t ? 'bg-blue-600 text-white' : 'text-slate-600 hover:text-slate-900'}`}
+                    >
+                      {DOC_SERIES[t].label}
+                    </button>
+                  ))}
+                </div>
+                <select
+                  value={year}
+                  onChange={e => loadRegistryInfo(type, Number(e.target.value))}
+                  className="bg-white border border-slate-300 rounded-lg px-2 py-1.5 font-semibold"
+                >
+                  {years.map(y => <option key={y} value={y}>Năm {y}</option>)}
+                </select>
+                <div className="ml-auto flex items-center gap-2">
+                  <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold">
+                    Số tiếp theo: <span className="font-mono">{formatSeriesNo(type, nextNo)}</span>
+                  </span>
+                  <button onClick={exportCsv} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 font-semibold">
+                    <Download size={13} /> Xuất Excel
+                  </button>
+                </div>
+              </div>
+
+              <div className="px-5 py-2.5 border-b border-slate-200 bg-amber-50/60 flex flex-wrap items-center gap-2">
+                <span className="text-slate-700">Số cuối cùng đã cấp năm {year}:</span>
+                {currentUser?.role === 'ADMIN' ? (
+                  <>
+                    <input
+                      type="number"
+                      min="0"
+                      value={registryModal.baselineInput}
+                      onChange={e => setRegistryModal(prev => ({ ...prev, baselineInput: e.target.value }))}
+                      placeholder={type === 'QD' ? 'VD: 1409' : 'VD: 110'}
+                      className="w-24 bg-white border border-amber-300 rounded-lg px-2 py-1 font-mono"
+                    />
+                    <span className="text-slate-700">ngày</span>
+                    <input
+                      type="date"
+                      value={registryModal.baselineDate || ''}
+                      onChange={e => setRegistryModal(prev => ({ ...prev, baselineDate: e.target.value }))}
+                      className="bg-white border border-amber-300 rounded-lg px-2 py-1"
+                    />
+                    <button onClick={handleSaveBaseline} className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-900 font-bold">Lưu</button>
+                  </>
+                ) : (
+                  <strong className="font-mono">{lastNo || 'chưa có'}{lastNo && info?.lastDate ? ` (ngày ${formatDate(info.lastDate)})` : ''}</strong>
+                )}
+                <span className="text-[10px] text-slate-500 w-full">
+                  Lần đầu dùng: Admin nhập số cuối đã cấp tay trước đó và ngày của số đó (VD đã cấp đến {type === 'QD' ? '1409' : '110'} thì nhập {type === 'QD' ? '1409' : '110'}, web cấp tiếp từ {type === 'QD' ? '1410' : '111'}).
+                </span>
+              </div>
+
+              <div className="flex-1 overflow-auto">
+                {registryModal.loading ? (
+                  <div className="p-8 text-center text-slate-500">Đang tải dữ liệu mới nhất...</div>
+                ) : rows.length === 0 ? (
+                  <div className="p-8 text-center text-slate-500 italic">Chưa có số nào trong năm {year}.</div>
+                ) : (
+                  <table className="w-full text-left">
+                    <thead className="bg-slate-100 text-slate-600 sticky top-0">
+                      <tr>
+                        <th className="px-3 py-2">Số</th>
+                        <th className="px-3 py-2">Ngày</th>
+                        <th className="px-3 py-2">Đơn hàng</th>
+                        <th className="px-3 py-2">Người tạo</th>
+                        <th className="px-3 py-2">Ghi chú</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {rows.map((r, i) => r.kind === 'used' ? (
+                        <tr key={i} className={r.dup ? 'bg-red-50' : r.outOfOrder ? 'bg-amber-50' : ''}>
+                          <td className="px-3 py-1.5 font-mono font-semibold">{r.e.raw}</td>
+                          <td className="px-3 py-1.5">{formatDate(r.e.date)}</td>
+                          <td className="px-3 py-1.5">
+                            <button
+                              onClick={() => { setRegistryModal(prev => ({ ...prev, open: false })); setActiveOrderId(r.e.orderId); setView('order_detail'); }}
+                              className="text-blue-700 hover:underline font-semibold"
+                            >
+                              {r.e.orderNumber || '---'}
+                            </button>
+                            {r.e.roundName ? <span className="text-slate-500"> • {r.e.roundName}</span> : null}
+                          </td>
+                          <td className="px-3 py-1.5">{r.e.createdByName}</td>
+                          <td className="px-3 py-1.5">
+                            {r.dup && <span className="text-red-600 font-semibold">Trùng số! </span>}
+                            {r.outOfOrder && <span className="text-amber-700 font-semibold">Ngày sớm hơn số trước</span>}
+                          </td>
+                        </tr>
+                      ) : r.kind === 'taken' ? (
+                        <tr key={i} className="bg-blue-50/60">
+                          <td className="px-3 py-1.5 font-mono text-blue-700">{formatSeriesNo(type, r.n)}</td>
+                          <td className="px-3 py-1.5">{r.t.date ? formatDate(r.t.date) : ''}</td>
+                          <td className="px-3 py-1.5" colSpan={2}>{r.t.userName} đã lấy số lúc {new Date(r.t.at).toLocaleString('vi-VN')}</td>
+                          <td className="px-3 py-1.5 text-blue-700">Đã cấp, chưa có đơn hàng dùng</td>
+                        </tr>
+                      ) : (
+                        <tr key={i} className="bg-slate-50">
+                          <td className="px-3 py-1.5 font-mono text-slate-400">{formatSeriesNo(type, r.n)}</td>
+                          <td className="px-3 py-1.5 text-slate-400 italic" colSpan={3}>Không có đơn hàng nào dùng số này</td>
+                          <td className="px-3 py-1.5 text-slate-500 font-semibold">Số bỏ trống</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+              <div className="px-5 py-2 border-t border-slate-200 text-[11px] text-slate-600 bg-slate-50">
+                Đã dùng <strong>{entries.length}</strong> số
+                {takenUnused > 0 ? <> • <span className="text-blue-700">{takenUnused} số đã cấp chưa dùng</span></> : null}
+                {gapCount > 0 ? <> • <span className="text-slate-700 font-semibold">{gapCount} số bỏ trống</span></> : null}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* MODAL NHẬT KÝ THAY ĐỔI */}
+      {auditModal.open && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-2xl max-h-[88vh] flex flex-col overflow-hidden shadow-2xl text-xs">
+            <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+              <div className="flex items-center gap-2 min-w-0">
+                <History size={16} className="text-slate-600 shrink-0" />
+                <h3 className="text-sm font-bold text-slate-800 truncate">Lịch sử sửa đổi — {auditModal.title}</h3>
+              </div>
+              <button onClick={() => setAuditModal(prev => ({ ...prev, open: false }))} className="text-slate-400 hover:text-slate-700"><X size={18} /></button>
+            </div>
+            <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
+              {auditModal.loading ? (
+                <div className="p-8 text-center text-slate-500">Đang tải...</div>
+              ) : auditModal.items.length === 0 ? (
+                <div className="p-8 text-center text-slate-500 italic">Chưa có ghi nhận thay đổi nào (nhật ký bắt đầu từ khi nâng cấp hệ thống).</div>
+              ) : auditModal.items.map(a => {
+                const changes = a.action === 'update' ? auditChanges(a.before, a.after) : [];
+                return (
+                  <div key={a.id} className="px-5 py-2.5 space-y-1">
+                    <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-slate-500">
+                      <span className="font-semibold text-slate-800">{new Date(a.at).toLocaleString('vi-VN')}</span>
+                      <span>• {a.userName || 'Hệ thống'}</span>
+                      <span className={`px-1.5 py-0.5 rounded font-semibold ${a.action === 'delete' ? 'bg-red-50 text-red-700' : a.action === 'create' ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-700'}`}>
+                        {AUDIT_ACTION_LABELS[a.action] || a.action}
+                      </span>
+                      {!auditModal.id && <span>• {AUDIT_KIND_LABELS[a.kind] || a.kind}: {recordLabel(a.kind, a.after || a.before) || a.after?.number || a.recordId}</span>}
+                    </div>
+                    {changes.length > 0 && (
+                      <ul className="pl-4 list-disc text-[11px] text-slate-700 space-y-0.5">
+                        {changes.slice(0, 12).map((c, i) => (
+                          <li key={i}><strong>{c.field}</strong>: {c.from} → {c.to}</li>
+                        ))}
+                        {changes.length > 12 && <li>… và {changes.length - 12} thay đổi khác</li>}
+                      </ul>
+                    )}
+                    {a.action === 'take' && <div className="text-[11px] text-slate-700">Số: <strong className="font-mono">{a.after?.number}</strong></div>}
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>
       )}
+
+      {/* MODAL SAO LƯU & KHÔI PHỤC (CHỈ ADMIN) */}
+      {backupModal.open && currentUser?.role === 'ADMIN' && (() => {
+        const st = backupModal.settings || {};
+        const lastDrive = st.lastDriveBackup ? new Date(st.lastDriveBackup) : null;
+        const lastDriveHours = lastDrive ? Math.round((Date.now() - lastDrive.getTime()) / 3600000) : null;
+        let lastDl = '';
+        try { lastDl = localStorage.getItem('smart_vattu_last_auto_dl') || ''; } catch (e) {}
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-xl overflow-hidden shadow-2xl">
+              <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+                <div className="flex items-center gap-2">
+                  <History size={16} className="text-amber-600" />
+                  <h3 className="text-sm font-bold text-slate-800">Sao lưu &amp; Khôi phục dữ liệu</h3>
+                </div>
+                <button onClick={() => setBackupModal(prev => ({ ...prev, open: false }))} className="text-slate-400 hover:text-slate-700">
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4 text-xs max-h-[82vh] overflow-y-auto">
+                {backupModal.loading ? (
+                  <div className="p-6 text-center text-slate-500">Đang tải thông tin...</div>
+                ) : (
+                  <>
+                    {/* 3 nơi lưu dữ liệu */}
+                    <div className="space-y-2">
+                      <div className="font-bold text-slate-800">Dữ liệu đang được giữ ở 3 nơi</div>
+                      <div className="p-3 rounded-xl border border-emerald-200 bg-emerald-50/60 flex items-start gap-2">
+                        <Cloud size={15} className="text-emerald-600 shrink-0 mt-0.5" />
+                        <div>
+                          <div className="font-semibold text-emerald-900">1. Máy chủ Supabase</div>
+                          <div className="text-[11px] text-slate-600">Dữ liệu chính. Xoá nhầm thì vào <strong>Thùng rác</strong> lấy lại trong 30 ngày.</div>
+                        </div>
+                      </div>
+                      <div className={`p-3 rounded-xl border flex items-start gap-2 ${st.driveScriptUrl ? (lastDriveHours !== null && lastDriveHours <= 30 ? 'border-emerald-200 bg-emerald-50/60' : 'border-amber-300 bg-amber-50') : 'border-red-200 bg-red-50'}`}>
+                        <HardDrive size={15} className="text-blue-600 shrink-0 mt-0.5" />
+                        <div className="flex-1">
+                          <div className="font-semibold text-slate-800">2. Google Drive — tự sao lưu lúc 18h mỗi ngày</div>
+                          <div className="text-[11px] text-slate-600">
+                            {!st.driveScriptUrl
+                              ? 'Chưa kết nối. Làm theo Hướng dẫn cài đặt Google Drive, rồi dán link Apps Script vào ô bên dưới.'
+                              : lastDrive
+                                ? <>Lần gần nhất: <strong>{lastDrive.toLocaleString('vi-VN')}</strong>{lastDriveHours > 30 ? ' — đã hơn 1 ngày chưa sao lưu, kiểm tra lại Apps Script!' : ''}</>
+                                : 'Đã kết nối, chưa có bản sao lưu nào. Bấm "Sao lưu lên Drive ngay" để thử.'}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-start gap-2">
+                        <Download size={15} className="text-slate-600 shrink-0 mt-0.5" />
+                        <div>
+                          <div className="font-semibold text-slate-800">3. Máy tính của Admin — tự tải 7 ngày/lần</div>
+                          <div className="text-[11px] text-slate-600">Lần tải gần nhất trên máy này: <strong>{lastDl ? formatDate(lastDl) : 'chưa có'}</strong>. Nên chép thêm ra USB hoặc ổ khác.</div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Nút thao tác */}
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" onClick={() => handleManualBackup(false)} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold">
+                        <Download size={14} /> Tải bản sao lưu về máy
+                      </button>
+                      <button type="button" disabled={drivePushing || !st.driveScriptUrl} onClick={handleDriveBackupNow} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold">
+                        <HardDrive size={14} /> {drivePushing ? 'Đang gửi...' : 'Sao lưu lên Drive ngay'}
+                      </button>
+                      <button type="button" onClick={() => backupFileInputRef.current?.click()} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 font-semibold">
+                        <Upload size={14} /> Khôi phục từ file
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" onClick={() => { setBackupModal(prev => ({ ...prev, open: false })); goMenu('trash'); }} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold">
+                        <Trash2 size={13} /> Mở Thùng rác
+                      </button>
+                      <button type="button" onClick={() => { setBackupModal(prev => ({ ...prev, open: false })); openAuditModal(null, null, 'Nhật ký toàn hệ thống'); }} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold">
+                        <History size={13} /> Nhật ký thay đổi
+                      </button>
+                    </div>
+
+                    {/* Kết nối Google Drive */}
+                    <div className="p-3 rounded-xl border border-blue-200 bg-blue-50/40 space-y-2">
+                      <div className="font-bold text-blue-900">Kết nối Google Drive (Apps Script)</div>
+                      <div className="flex gap-2">
+                        <input
+                          type="url"
+                          placeholder="https://script.google.com/macros/s/.../exec"
+                          value={backupModal.urlInput}
+                          onChange={e => setBackupModal(prev => ({ ...prev, urlInput: e.target.value }))}
+                          className="flex-1 bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 font-mono text-[11px]"
+                        />
+                        <button type="button" onClick={handleSaveDriveScriptUrl} className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold">Lưu &amp; thử</button>
+                      </div>
+                      <div className="text-[11px] text-slate-600">
+                        Mã bí mật sao lưu (dán vào dòng <code>BACKUP_SECRET</code> trong Apps Script):
+                        <div className="flex items-center gap-2 mt-1">
+                          <code className="flex-1 bg-white border border-slate-200 rounded px-2 py-1 font-mono break-all">
+                            {backupModal.secretVisible ? (st.backupSecret || '---') : '••••••••••••••••••••'}
+                          </code>
+                          <button type="button" onClick={() => setBackupModal(prev => ({ ...prev, secretVisible: !prev.secretVisible }))} className="text-slate-500 hover:text-slate-800" title="Hiện / ẩn">
+                            {backupModal.secretVisible ? <EyeOff size={14} /> : <Eye size={14} />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => { try { navigator.clipboard.writeText(st.backupSecret || ''); showToast('Đã chép mã bí mật!'); } catch (e) {} }}
+                            className="px-2 py-1 rounded bg-white border border-slate-300 hover:bg-slate-50 font-semibold"
+                          >
+                            Chép
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* MODAL THÊM / SỬA PHỤ LỤC HỢP ĐỒNG */}
       {appendixModal.open && appendixModal.data && (
