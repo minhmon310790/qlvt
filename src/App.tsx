@@ -468,7 +468,243 @@ const normalizeContractNo = (s) => {
   return /\/hd-tcs-kh$/.test(n) ? n : `${n}/hd-tcs-kh`;
 };
 
+// ===== SỐ VĂN BẢN ĐÁNH LẠI TỪ ĐẦU MỖI NĂM: chỉ coi là trùng khi cùng số VÀ cùng năm =====
+// Năm lấy theo ngày của chính văn bản; chưa ghi ngày thì theo ngày gần nhất trong đơn hàng (giống máy chủ)
+const docYear = (...dates) => {
+  const d = dates.map(x => String(x || '').trim()).find(x => /^(19|20)\d\d-\d\d-\d\d/.test(x));
+  return d ? d.slice(0, 4) : String(new Date().getFullYear());
+};
+const yearKey = (year, no) => (no ? `${year}:${no}` : '');
+const cvYear = (o) => docYear(o.cvDate, o.orderDate);
+const decisionYear = (o) => docYear(o.decisionDate, o.orderDate);
+const invitationYear = (o, r) => docYear(r.invitationDate, o.decisionDate, o.orderDate);
+const supplierDecisionYear = (o, r) => docYear(r.supplierDecisionDate, o.decisionDate, o.orderDate);
+const orderContractYear = (o, r, rc) => docYear(rc.contractDate, r.supplierDecisionDate, o.decisionDate, o.orderDate);
+const cvKeysOf = (o) => splitDocNos(o.cvNumber).map(x => yearKey(cvYear(o), normalizeDocNo(x)));
+const decisionKeyOf = (o) => yearKey(decisionYear(o), normalizeDocNo(o.decisionNumber));
+const invitationKeyOf = (o, r) => yearKey(invitationYear(o, r), normalizeDocNo(r.invitationNumber));
+const supplierDecisionKeyOf = (o, r) => yearKey(supplierDecisionYear(o, r), normalizeDocNo(r.supplierDecisionNumber));
+const orderContractKeyOf = (o, r, rc) => yearKey(orderContractYear(o, r, rc), normalizeContractNo(rc.contractNumber));
+const contractKeyOf = (c) => yearKey(docYear(c.signedAt), normalizeContractNo(c.code));
+// Tìm hợp đồng bên mục Hợp đồng ứng với số HĐ ghi trong đơn hàng
+const findOrderContract = (contracts, o, r, rc) => {
+  const no = normalizeContractNo(rc.contractNumber);
+  if (!no) return undefined;
+  const same = contracts.filter(c => normalizeContractNo(c.code) === no);
+  return same.find(c => c.orderId === o.id)
+    || same.find(c => contractKeyOf(c) === orderContractKeyOf(o, r, rc))
+    || (same.length === 1 && !rc.contractDate ? same[0] : undefined);
+};
+
 const orderLabel = (o) => `đơn hàng ${o?.orderNumber || '(chưa có số)'}`;
+
+// ===== ĐỐI SOÁT VỚI PHẦN MỀM CÔNG TY (Báo cáo tổng hợp mua sắm vật tư phụ tùng - số 13) =====
+// File chỉ được đọc ngay trên máy người dùng, không gửi lên máy chủ. So theo tiền chưa VAT, khớp từng đồng.
+
+// Đọc file .xlsx (thực chất là file zip chứa XML) không cần thư viện ngoài
+const readXlsxRows = async (file) => {
+  const buf = new Uint8Array(await file.arrayBuffer());
+  const dv = new DataView(buf.buffer);
+  if (buf.length < 22 || dv.getUint32(0, true) !== 0x04034b50) throw new Error('File không phải dạng .xlsx. Mở file bằng Excel, chọn Lưu dưới dạng "Excel Workbook (.xlsx)" rồi thử lại.');
+  if (typeof DecompressionStream === 'undefined') throw new Error('Trình duyệt này quá cũ, không đọc được file Excel. Cập nhật trình duyệt hoặc dùng Chrome / Edge trên máy tính.');
+  let e = buf.length - 22;
+  while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error('File Excel bị hỏng, xuất lại từ phần mềm rồi thử lại.');
+  const entries = {};
+  let p = dv.getUint32(e + 16, true);
+  const count = dv.getUint16(e + 10, true);
+  const td = new TextDecoder('utf-8');
+  for (let i = 0; i < count && dv.getUint32(p, true) === 0x02014b50; i++) {
+    const nameLen = dv.getUint16(p + 28, true);
+    entries[td.decode(buf.subarray(p + 46, p + 46 + nameLen))] = {
+      method: dv.getUint16(p + 10, true), size: dv.getUint32(p + 20, true), offset: dv.getUint32(p + 42, true)
+    };
+    p += 46 + nameLen + dv.getUint16(p + 30, true) + dv.getUint16(p + 32, true);
+  }
+  const readXml = async (name) => {
+    const en = entries[name];
+    if (!en) return null;
+    const start = en.offset + 30 + dv.getUint16(en.offset + 26, true) + dv.getUint16(en.offset + 28, true);
+    const raw = buf.slice(start, start + en.size);
+    const text = en.method === 0
+      ? td.decode(raw)
+      : await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+    return new DOMParser().parseFromString(text, 'application/xml');
+  };
+  const byTag = (node, tag) => Array.from(node.getElementsByTagNameNS('*', tag));
+  const joinText = (node) => byTag(node, 't').filter(t => t.parentNode.localName !== 'rPh').map(t => t.textContent).join('');
+  const sst = await readXml('xl/sharedStrings.xml');
+  const shared = sst ? byTag(sst, 'si').map(joinText) : [];
+  const sheetNames = Object.keys(entries).filter(n => /^xl\/worksheets\/[^/]+\.xml$/.test(n)).sort();
+  const sheets = [];
+  for (const name of sheetNames) {
+    const xml = await readXml(name);
+    const rows = [];
+    byTag(xml, 'row').forEach(r => {
+      const cells = {};
+      byTag(r, 'c').forEach(c => {
+        const col = (c.getAttribute('r') || '').replace(/\d+/g, '');
+        const type = c.getAttribute('t');
+        const v = byTag(c, 'v')[0];
+        let val = null;
+        if (type === 'inlineStr') val = joinText(c);
+        else if (v && type === 's') val = shared[Number(v.textContent)];
+        else if (v && (type === 'str' || type === 'd')) val = v.textContent;
+        else if (v && type !== 'e' && type !== 'b') val = Number(v.textContent);
+        if (val !== null && val !== undefined && val !== '') cells[col] = val;
+      });
+      rows.push(cells);
+    });
+    sheets.push(rows);
+  }
+  return sheets;
+};
+
+const reconText = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/đ/g, 'd').replace(/[^a-z0-9]/g, '');
+
+const reconDate = (v) => {
+  if (typeof v === 'number' && v > 20000 && v < 80000) return new Date(Math.round((Math.floor(v) - 25569) * 86400000)).toISOString().slice(0, 10);
+  const s = String(v ?? '').trim();
+  let m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(s);
+  return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : '';
+};
+
+// Số tiền: trả về NaN nếu ô có chữ không đọc được (không âm thầm coi là 0)
+const reconMoney = (v) => {
+  if (v === undefined || v === null || v === '') return 0;
+  if (typeof v === 'number') return v;
+  const s = String(v).trim();
+  if (/^-?\d{1,3}([.,]\d{3})+$/.test(s)) return Number(s.replace(/[.,]/g, ''));
+  return /^-?\d+$/.test(s) ? Number(s) : NaN;
+};
+
+// "3692.2026", "3692/HĐ-TCS-KH", "3692/2026/HĐ-TCS-KH" -> "3692"
+const reconContractKey = (code) => normalizeContractNo(code).replace(/\/hd-tcs-kh$/, '').replace(/[./-]20\d\d$/, '').replace(/^0+(?=\d)/, '');
+
+const reconPeriod = (texts) => {
+  const lastDay = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const p2 = (n) => String(n).padStart(2, '0');
+  for (const t of texts) {
+    const s = String(t);
+    const d = s.match(/\d{1,2}\/\d{1,2}\/\d{4}/g);
+    if (d && d.length >= 2) return { from: reconDate(d[0]), to: reconDate(d[1]), label: s.trim() };
+    const n = reconText(s);
+    let m = /^canam(20\d\d)$/.exec(n);
+    if (m) return { from: `${m[1]}-01-01`, to: `${m[1]}-12-31`, label: s.trim() };
+    m = /^thang(\d{1,2})(?:nam)?(20\d\d)$/.exec(n);
+    if (m && +m[1] >= 1 && +m[1] <= 12) return { from: `${m[2]}-${p2(m[1])}-01`, to: `${m[2]}-${p2(m[1])}-${lastDay(+m[2], +m[1])}`, label: s.trim() };
+    m = /^quy(iv|i{1,3}|[1-4])(?:nam)?(20\d\d)$/.exec(n);
+    if (m) {
+      const q = { i: 1, ii: 2, iii: 3, iv: 4 }[m[1]] || Number(m[1]);
+      return { from: `${m[2]}-${p2(q * 3 - 2)}-01`, to: `${m[2]}-${p2(q * 3)}-${lastDay(+m[2], q * 3)}`, label: s.trim() };
+    }
+  }
+  return null;
+};
+
+const parseReport13 = (sheets) => {
+  let rows = null, head = -1, col = null;
+  for (const rs of sheets) {
+    head = rs.findIndex(r => {
+      const names = Object.values(r).map(reconText);
+      return names.includes('sohdong') && names.includes('giatrithuchientrongky');
+    });
+    if (head >= 0) { rows = rs; break; }
+  }
+  if (!rows) throw new Error('Không thấy cột "Số h.đồng" và "Giá trị thực hiện trong kỳ". Chọn đúng file xuất từ Báo cáo tổng hợp mua sắm vật tư phụ tùng (số 13).');
+  const find = (key) => Object.keys(rows[head]).find(c => reconText(rows[head][c]) === key);
+  col = { no: find('sohdong'), date: find('ngayky'), done: find('giatrithuchientrongky'), goods: find('hanghoadactinhchuyeu') };
+
+  const items = [];
+  let total = null, partner = '';
+  for (const r of rows.slice(head + 1)) {
+    const first = reconText(r.A), no = String(r[col.no] ?? '').trim();
+    if (first === 'tongcong' || reconText(no) === 'tongso') {
+      if (r[col.done] !== undefined) total = reconMoney(r[col.done]);
+      if (first === 'tongcong') break;
+      continue;
+    }
+    if (!no) continue;
+    const signedAt = reconDate(r[col.date]);
+    const isContract = /^\d/.test(no) && (signedAt || (r[col.goods] !== undefined && r[col.date] === undefined));
+    if (!isContract) {
+      partner = typeof r[col.date] === 'string' && r[col.date].trim() ? r[col.date].trim() : no;
+      continue;
+    }
+    const amount = reconMoney(r[col.done]);
+    if (Number.isNaN(amount)) throw new Error(`Không đọc được số tiền của HĐ ${no} trong file ("${r[col.done]}").`);
+    const key = reconContractKey(no);
+    const same = items.find(x => x.key === key && x.signedAt === signedAt && x.partner === partner);
+    if (same) same.amount += amount;
+    else items.push({ no, key, signedAt, partner, amount });
+  }
+  if (items.length === 0) throw new Error('File không có hợp đồng nào.');
+  const sum = items.reduce((s, x) => s + x.amount, 0);
+  return { items, sum, total, period: reconPeriod(rows.slice(0, head).flatMap(r => Object.values(r))) };
+};
+
+// So từng hợp đồng. Trả về danh sách đã xếp: cần xem trước, khớp sau.
+const reconcileReport = ({ items, contracts, ownerId, from, to }) => {
+  const cents = (n) => Math.round((Number(n) || 0) * 100);
+  const isMine = (c) => c.createdBy === ownerId || c.assignedTo === ownerId;
+  const measure = (c) => {
+    const inPeriod = [], outPeriod = [], noDate = [];
+    (c.imports || []).forEach(i => {
+      const d = String(i.date || '').slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) noDate.push(i);
+      else if (d >= from && d <= to) inPeriod.push(i);
+      else outPeriod.push(i);
+    });
+    return { inPeriod, outPeriod, noDate, web: inPeriod.reduce((s, i) => s + (Number(i.value) || 0), 0) };
+  };
+  const byKey = {};
+  contracts.forEach(c => { const k = reconContractKey(c.code); if (k) (byKey[k] = byKey[k] || []).push(c); });
+  const used = new Set(), match = new Map();
+  const year = (d) => String(d || '').slice(0, 4);
+  // Số HĐ đánh lại từ đầu mỗi năm: ghép đúng năm ký; chỉ khi một bên chưa ghi ngày ký mới ghép theo số
+  [true, false].forEach(needYear => items.forEach((it, i) => {
+    if (match.has(i)) return;
+    const c = (byKey[it.key] || []).filter(x => !used.has(x.id) && (needYear ? it.signedAt && year(x.signedAt) === year(it.signedAt) : !it.signedAt || !x.signedAt))
+      .sort((a, b) => Number(isMine(b)) - Number(isMine(a)))[0];
+    if (c) { used.add(c.id); match.set(i, c); }
+  }));
+  const out = items.map((it, i) => {
+    const c = match.get(i);
+    const base = { id: `f${i}`, no: it.no, partner: it.partner, file: it.amount, contract: c || null };
+    if (!c) return { ...base, status: 'missing', sameNo: (byKey[it.key] || []).find(x => !used.has(x.id) && isMine(x)) || null, fileSigned: it.signedAt };
+    if (!isMine(c)) return { ...base, status: 'other' };
+    const m = measure(c);
+    const diff = (cents(m.web) - cents(it.amount)) / 100;
+    return { ...base, ...m, diff, status: diff === 0 ? 'ok' : 'diff' };
+  });
+  contracts.forEach(c => {
+    if (used.has(c.id) || !isMine(c)) return;
+    const m = measure(c);
+    if (m.inPeriod.length === 0) return;
+    out.push({ id: `w${c.id}`, no: c.code, partner: c.partner, file: null, contract: c, ...m, status: 'webOnly' });
+  });
+  const rank = { diff: 0, missing: 1, webOnly: 2, other: 3, ok: 4 };
+  return out.sort((a, b) => rank[a.status] - rank[b.status] || Math.abs(b.diff || 0) - Math.abs(a.diff || 0));
+};
+
+// ====== CÀI WEB NHƯ ỨNG DỤNG TRÊN ĐIỆN THOẠI ======
+// Khai báo ứng dụng ngay tại đây nên không phải sửa index.html. Các file biểu tượng nằm trong thư mục public.
+const setupInstallableApp = () => {
+  if (typeof document === 'undefined') return;
+  const add = (tag, find, attrs) => {
+    let el = document.head.querySelector(find);
+    if (!el) { el = document.createElement(tag); document.head.appendChild(el); }
+    Object.keys(attrs).forEach(k => el.setAttribute(k, attrs[k]));
+  };
+  add('link', 'link[rel="manifest"]', { rel: 'manifest', href: '/manifest.webmanifest' });
+  add('link', 'link[rel="apple-touch-icon"]', { rel: 'apple-touch-icon', href: '/apple-touch-icon.png' });
+  [['theme-color', '#1e293b'], ['mobile-web-app-capable', 'yes'], ['apple-mobile-web-app-capable', 'yes'],
+    ['apple-mobile-web-app-title', 'SMART VẬT TƯ'], ['apple-mobile-web-app-status-bar-style', 'default']]
+    .forEach(([name, content]) => add('meta', `meta[name="${name}"]`, { name, content }));
+};
+setupInstallableApp();
 
 // ====== PHÂN QUYỀN TỪNG NGƯỜI ======
 // order / contract / task: 'none' = không thấy, 'view' = xem toàn bộ (không sửa), 'edit' = xem & sửa phần của mình
@@ -627,7 +863,7 @@ const collectSeriesEntries = (type, allOrders) => {
 
 const validateOrderData = (data, allOrders, allContracts = []) => {
   const errors = {};
-  const trimDec = normalizeDocNo(data.decisionNumber);
+  const trimDec = decisionKeyOf(data);
   const rounds = getNormalizedOrderRounds(data);
   const otherOrders = (allOrders || []).filter(o => o.id !== data.id);
 
@@ -635,24 +871,24 @@ const validateOrderData = (data, allOrders, allContracts = []) => {
   const cvList = splitDocNos(data.cvNumber);
   const seenCv = new Set();
   for (const cv of cvList) {
-    const key = normalizeDocNo(cv);
+    const key = yearKey(cvYear(data), normalizeDocNo(cv));
     if (seenCv.has(key)) {
       errors.cvNumber = `Số CV "${cv}" bị nhập lặp lại 2 lần trong đơn hàng này!`;
       break;
     }
     seenCv.add(key);
-    const dupCv = otherOrders.find(o => splitDocNos(o.cvNumber).some(x => normalizeDocNo(x) === key));
+    const dupCv = otherOrders.find(o => cvKeysOf(o).includes(key));
     if (dupCv) {
-      errors.cvNumber = `Số CV "${cv}" đã có ở ${orderLabel(dupCv)}!`;
+      errors.cvNumber = `Số CV "${cv}" năm ${cvYear(data)} đã có ở ${orderLabel(dupCv)}!`;
       break;
     }
   }
 
   // 1. Kiểm tra trùng lặp Số Quyết định & Số Thư mời trên toàn hệ thống
   if (trimDec) {
-    const dupDec = otherOrders.find(o => normalizeDocNo(o.decisionNumber) === trimDec);
+    const dupDec = otherOrders.find(o => decisionKeyOf(o) === trimDec);
     if (dupDec) {
-      errors.decisionNumber = `Số Quyết định này đã tồn tại ở ${orderLabel(dupDec)}!`;
+      errors.decisionNumber = `Số Quyết định này của năm ${decisionYear(data)} đã tồn tại ở ${orderLabel(dupDec)}!`;
     }
   }
 
@@ -661,33 +897,33 @@ const validateOrderData = (data, allOrders, allContracts = []) => {
   const seenHdInCurrent = new Set();
   for (let i = 0; i < rounds.length; i++) {
     const r = rounds[i];
-    const trimInv = normalizeDocNo(r.invitationNumber);
+    const trimInv = invitationKeyOf(data, r);
     if (trimInv) {
       if (seenInvInCurrent.has(trimInv)) {
         errors[`round_${i}_invitationNumber`] = 'Số Thư mời này bị trùng giữa các đợt trong cùng đơn hàng!';
       } else {
         seenInvInCurrent.add(trimInv);
         const dupInvOther = otherOrders.find(o =>
-          getNormalizedOrderRounds(o).some(or => normalizeDocNo(or.invitationNumber) === trimInv)
+          getNormalizedOrderRounds(o).some(or => invitationKeyOf(o, or) === trimInv)
         );
         if (dupInvOther) {
-          errors[`round_${i}_invitationNumber`] = `Số Thư mời này đã tồn tại ở ${orderLabel(dupInvOther)}!`;
+          errors[`round_${i}_invitationNumber`] = `Số Thư mời này của năm ${invitationYear(data, r)} đã tồn tại ở ${orderLabel(dupInvOther)}!`;
         }
       }
     }
 
     // Số QĐ lựa chọn nhà cung cấp
-    const trimSd = normalizeDocNo(r.supplierDecisionNumber);
+    const trimSd = supplierDecisionKeyOf(data, r);
     if (trimSd) {
       if (seenSdInCurrent.has(trimSd)) {
         errors[`round_${i}_supplierDecisionNumber`] = 'Số QĐ LC NCC này bị trùng giữa các đợt trong cùng đơn hàng!';
       } else {
         seenSdInCurrent.add(trimSd);
         const dupSd = otherOrders.find(o =>
-          getNormalizedOrderRounds(o).some(or => normalizeDocNo(or.supplierDecisionNumber) === trimSd)
+          getNormalizedOrderRounds(o).some(or => supplierDecisionKeyOf(o, or) === trimSd)
         );
         if (dupSd) {
-          errors[`round_${i}_supplierDecisionNumber`] = `Số QĐ LC NCC này đã tồn tại ở ${orderLabel(dupSd)}!`;
+          errors[`round_${i}_supplierDecisionNumber`] = `Số QĐ LC NCC này của năm ${supplierDecisionYear(data, r)} đã tồn tại ở ${orderLabel(dupSd)}!`;
         }
       }
     }
@@ -695,7 +931,8 @@ const validateOrderData = (data, allOrders, allContracts = []) => {
     // Số Hợp đồng ký từ đợt này
     (r.contracts || []).forEach((rc, j) => {
       if (!(rc.contractNumber || '').trim()) return;
-      const hdKey = normalizeContractNo(rc.contractNumber);
+      const hdKey = orderContractKeyOf(data, r, rc);
+      const hdYear = orderContractYear(data, r, rc);
       const errKey = `round_${i}_contract_${j}_contractNumber`;
       if (seenHdInCurrent.has(hdKey)) {
         errors[errKey] = 'Số hợp đồng này bị nhập lặp lại trong cùng đơn hàng!';
@@ -703,18 +940,18 @@ const validateOrderData = (data, allOrders, allContracts = []) => {
       }
       seenHdInCurrent.add(hdKey);
       const dupInOrder = otherOrders.find(o =>
-        getNormalizedOrderRounds(o).some(or => (or.contracts || []).some(c => c.contractNumber && normalizeContractNo(c.contractNumber) === hdKey))
+        getNormalizedOrderRounds(o).some(or => (or.contracts || []).some(c => orderContractKeyOf(o, or, c) === hdKey))
       );
       if (dupInOrder) {
-        errors[errKey] = `Số HĐ ${formatContractCode(rc.contractNumber)} đã có ở ${orderLabel(dupInOrder)}!`;
+        errors[errKey] = `Số HĐ ${formatContractCode(rc.contractNumber)} năm ${hdYear} đã có ở ${orderLabel(dupInOrder)}!`;
         return;
       }
       // Hợp đồng đã tạo trong mục Hợp đồng nhưng gắn với đơn hàng khác
       const dupContract = (allContracts || []).find(c =>
-        c.orderId && c.orderId !== data.id && normalizeContractNo(c.code) === hdKey
+        c.orderId && c.orderId !== data.id && contractKeyOf(c) === hdKey
       );
       if (dupContract) {
-        errors[errKey] = `Số HĐ ${formatContractCode(rc.contractNumber)} đã được tạo cho ${dupContract.orderNumber ? `đơn hàng ${dupContract.orderNumber}` : 'đơn hàng khác'}!`;
+        errors[errKey] = `Số HĐ ${formatContractCode(rc.contractNumber)} năm ${hdYear} đã được tạo cho ${dupContract.orderNumber ? `đơn hàng ${dupContract.orderNumber}` : 'đơn hàng khác'}!`;
       }
     });
     if (r.invitationDate && data.decisionDate && diffDays(r.invitationDate, data.decisionDate) < 0) {
@@ -773,6 +1010,17 @@ const getContractEffectiveMeta = (contract) => {
     effectiveExpiresAt,
     appendicesCount: appendices.length
   };
+};
+
+// Số tiền các đợt nhập đang vượt giá trị hợp đồng cộng phụ lục (chưa VAT). 0 = không vượt
+const contractOverAmount = (c) => {
+  const imported = (Array.isArray(c?.imports) ? c.imports : []).reduce((s, i) => s + (Number(i.value) || 0), 0);
+  return Math.max(0, imported - getContractEffectiveMeta(c).effectiveValue);
+};
+// Lần sửa này có làm vượt (hoặc vượt thêm) không. HĐ cũ lỡ vượt sẵn vẫn sửa được thông tin khác
+const overAfterChange = (next, prev) => {
+  const over = contractOverAmount(next);
+  return over > (prev ? contractOverAmount(prev) : 0) ? over : 0;
 };
 
 // --- CORE STATUS ENGINE ---
@@ -998,6 +1246,7 @@ export default function App() {
       case 'order_detail': return myPerms.order !== 'none' || myPerms.weeklyView;
       case 'list': return myPerms.contract !== 'none';
       case 'detail': return myPerms.contract !== 'none' || myPerms.weeklyView;
+      case 'reconcile': return myPerms.contract !== 'none';
       case 'tasks': return myPerms.task !== 'none';
       case 'weekly': return canSeeWeekly;
       case 'trash': return canUseTrash;
@@ -1431,6 +1680,31 @@ export default function App() {
   const [agendaMonth, setAgendaMonth] = useState(() => getToday().slice(0, 7));
   const [agendaDay, setAgendaDay] = useState(() => getToday());
   const [snoozed, setSnoozed] = useState({});
+  const emptyReconcile = { data: null, fileName: '', from: '', to: '', ownerId: '', busy: false, error: '', showOk: false, openId: null };
+  const [reconcile, setReconcile] = useState(emptyReconcile);
+  useEffect(() => { setReconcile(emptyReconcile); }, [currentUser?.id]);
+  const reconcileOwner = (currentUser?.role === 'ADMIN' && reconcile.ownerId) || currentUser?.id;
+  const reconcileRows = useMemo(() => {
+    if (!reconcile.data || !reconcile.from || !reconcile.to) return [];
+    return reconcileReport({ items: reconcile.data.items, contracts, ownerId: reconcileOwner, from: reconcile.from, to: reconcile.to });
+  }, [reconcile.data, reconcile.from, reconcile.to, reconcileOwner, contracts]);
+  const handleReconcileFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setReconcile(prev => ({ ...prev, busy: true, error: '' }));
+    try {
+      const data = parseReport13(await readXlsxRows(file));
+      await pullNow(false).catch(() => showToast('Chưa tải được dữ liệu mới nhất, đang so với dữ liệu có sẵn trên máy.', 'info'));
+      const y = todayStr.slice(0, 4);
+      setReconcile(prev => ({
+        ...prev, busy: false, data, fileName: file.name, openId: null, showOk: false,
+        from: data.period?.from || `${y}-01-01`, to: data.period?.to || `${y}-12-31`
+      }));
+    } catch (err) {
+      setReconcile(prev => ({ ...prev, busy: false, data: null, error: err?.message || 'Không đọc được file này.' }));
+    }
+  };
   const [zaloModal, setZaloModal] = useState({ open: false, loading: false, info: null, admin: null, tokenInput: '', linkInput: '', busy: false });
   const agendaShownRef = useRef('');
   const todayStr = getToday();
@@ -2648,11 +2922,12 @@ export default function App() {
     try {
       const latest = await fetchLatestForDupCheck();
       const checkCode = formatContractCode(formData.code);
-      const codeKey = normalizeDocNo(checkCode);
+      const codeKey = contractKeyOf(formData);
+      const codeYear = docYear(formData.signedAt);
       if (codeKey) {
-        const dupContract = latest.contracts.find(c => c.id !== formData.id && normalizeContractNo(c.code) === codeKey);
+        const dupContract = latest.contracts.find(c => c.id !== formData.id && contractKeyOf(c) === codeKey);
         if (dupContract) {
-          const msg = `Số hợp đồng ${checkCode} đã tồn tại trên hệ thống${dupContract.partner ? ` (NCC: ${dupContract.partner})` : ''}! Không thể lưu trùng.`;
+          const msg = `Số hợp đồng ${checkCode} ký năm ${codeYear} đã tồn tại trên hệ thống${dupContract.partner ? ` (NCC: ${dupContract.partner})` : ''}! Không thể lưu trùng.`;
           setContractModal(prev => ({ ...prev, codeError: msg }));
           showToast(msg, 'error');
           return;
@@ -2660,19 +2935,28 @@ export default function App() {
         if (formData.orderId) {
           const dupOrder = latest.orders.find(o =>
             o.id !== formData.orderId &&
-            getNormalizedOrderRounds(o).some(r => (r.contracts || []).some(c => c.contractNumber && normalizeContractNo(c.contractNumber) === codeKey))
+            getNormalizedOrderRounds(o).some(r => (r.contracts || []).some(c => orderContractKeyOf(o, r, c) === codeKey))
           );
           if (dupOrder) {
-            const msg = `Số hợp đồng ${checkCode} đã được ghi ở ${orderLabel(dupOrder)}! Không thể lưu trùng.`;
+            const msg = `Số hợp đồng ${checkCode} năm ${codeYear} đã được ghi ở ${orderLabel(dupOrder)}! Không thể lưu trùng.`;
             setContractModal(prev => ({ ...prev, codeError: msg }));
             showToast(msg, 'error');
             return;
           }
         }
       }
+      // Form này không sửa đợt nhập, phụ lục, quyết toán: bỏ ra để không ghi đè bản cũ lên phần người khác vừa nhập
+      const cur = formData.id ? latest.contracts.find(c => c.id === formData.id) : null;
+      const { imports: _i, appendices: _a, settlement: _s, ...formOnly } = formData;
+      const payload = cur ? formOnly : formData;
+      const over = cur ? overAfterChange({ ...cur, ...payload }, cur) : 0;
+      if (over > 0) {
+        showToast(`Không lưu được: giá trị hợp đồng cộng phụ lục thấp hơn số đã nhập ${formatCurrency(over)}.`, 'error');
+        return;
+      }
       // Lấy dữ liệu mới nhất làm nền rồi mới thêm/sửa, tránh ghi đè mất hợp đồng người khác vừa tạo
       if (latest.freshContracts) setContracts(latest.contracts);
-      saveContractCore(formData);
+      saveContractCore(payload);
     } finally {
       savingRef.current = false;
     }
@@ -2836,37 +3120,46 @@ export default function App() {
   };
 
   // --- CRUD HANDLERS: APPENDICES (PHỤ LỤC HỢP ĐỒNG) ---
-  const handleSaveAppendix = (appendixData) => {
+  const handleSaveAppendix = async (appendixData) => {
     const cleanNum = (appendixData.number || '').trim();
     if (!cleanNum) {
       showToast('Vui lòng nhập số phụ lục hợp đồng!', 'error');
       return;
     }
-    setContracts(prev => prev.map(c => {
-      if (c.id !== activeContractId) return c;
-      const existingList = Array.isArray(c.appendices) ? c.appendices : [];
-      const isDup = existingList.some(
-        ap => ap.id !== appendixData.id && (ap.number || '').trim().toLowerCase() === cleanNum.toLowerCase()
-      );
-      if (isDup) {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    try {
+      const cur = (await fetchLatestForDupCheck()).contracts.find(c => c.id === activeContractId);
+      if (!cur) return;
+      const existingList = Array.isArray(cur.appendices) ? cur.appendices : [];
+      if (existingList.some(ap => ap.id !== appendixData.id && (ap.number || '').trim().toLowerCase() === cleanNum.toLowerCase())) {
         showToast('Số phụ lục này đã tồn tại trong hợp đồng!', 'error');
-        return c;
+        return;
       }
-      const payload = {
-        ...appendixData,
-        number: cleanNum,
-        valueAdjust: Number(appendixData.valueAdjust) || 0
-      };
-      const updated = appendixData.id
-        ? existingList.map(ap => ap.id === appendixData.id ? payload : ap)
+      const payload = { ...appendixData, number: cleanNum, valueAdjust: Number(appendixData.valueAdjust) || 0 };
+      const appendices = appendixData.id
+        ? existingList.map(ap => (ap.id === appendixData.id ? payload : ap))
         : [...existingList, { ...payload, id: 'pl-' + Date.now() }];
-      return { ...c, appendices: updated };
-    }));
+      const over = overAfterChange({ ...cur, appendices }, cur);
+      if (over > 0) {
+        showToast(`Không lưu được: phụ lục này làm giá trị hợp đồng thấp hơn số đã nhập ${formatCurrency(over)}.`, 'error');
+        return;
+      }
+      setContracts(prev => prev.map(c => (c.id === activeContractId ? { ...c, appendices } : c)));
+    } finally {
+      savingRef.current = false;
+    }
     setAppendixModal({ open: false, data: null });
     showToast(appendixData.id ? 'Đã cập nhật phụ lục hợp đồng!' : 'Đã thêm phụ lục hợp đồng!');
   };
 
   const handleDeleteAppendix = (appendixId) => {
+    const cur = contracts.find(c => c.id === activeContractId);
+    const over = cur ? overAfterChange({ ...cur, appendices: (cur.appendices || []).filter(ap => ap.id !== appendixId) }, cur) : 0;
+    if (over > 0) {
+      showToast(`Không xoá được: bỏ phụ lục này thì số đã nhập vượt giá trị hợp đồng ${formatCurrency(over)}.`, 'error');
+      return;
+    }
     setConfirmDialog({
       title: 'Xóa phụ lục hợp đồng',
       message: 'Bạn có chắc chắn muốn xóa phụ lục này? Giá trị và thời hạn hiệu lực của hợp đồng sẽ được tính toán lại.',
@@ -2881,14 +3174,19 @@ export default function App() {
     });
   };
 
-  // --- CRUD HANDLERS: IMPORTS (CHỐNG TRÙNG SỐ HÓA ĐƠN & CẢNH BÁO VƯỢT GIÁ TRỊ HĐ) ---
-  const handleSaveImport = (importData) => {
+  // --- CRUD HANDLERS: IMPORTS (CHỐNG TRÙNG SỐ HÓA ĐƠN & CHẶN VƯỢT GIÁ TRỊ HĐ) ---
+  const handleSaveImport = async (importData) => {
     const cleanInvoice = (importData.invoiceNum || '').trim();
     if (!cleanInvoice) {
       showToast('Vui lòng nhập số hóa đơn!', 'error');
       return;
     }
-    const targetContract = contracts.find(c => c.id === activeContractId);
+    if (savingRef.current) return;
+    savingRef.current = true;
+    // Lấy dữ liệu mới nhất trước khi kiểm tra, phòng khi người khác vừa nhập vào cùng hợp đồng
+    let latestContracts;
+    try { latestContracts = (await fetchLatestForDupCheck()).contracts; } finally { savingRef.current = false; }
+    const targetContract = latestContracts.find(c => c.id === activeContractId);
     if (!targetContract) return;
 
     // 1. Kiểm tra trùng số hóa đơn trong cùng hợp đồng hoặc cùng nhà cung cấp
@@ -2900,7 +3198,7 @@ export default function App() {
       return;
     }
 
-    const samePartnerContracts = contracts.filter(
+    const samePartnerContracts = latestContracts.filter(
       c => c.id !== targetContract.id && (c.partner || '').trim().toLowerCase() === (targetContract.partner || '').trim().toLowerCase()
     );
     for (const otherC of samePartnerContracts) {
@@ -2913,12 +3211,13 @@ export default function App() {
       }
     }
 
-    // 2. Kiểm tra tổng giá trị nhập sau khi lưu có vượt quá Giá trị hợp đồng hiệu lực không
-    const { effectiveValue } = getContractEffectiveMeta(targetContract);
-    const otherImportsTotal = (targetContract.imports || [])
-      .filter(imp => imp.id !== importData.id)
-      .reduce((s, imp) => s + (Number(imp.value) || 0), 0);
-    const nextTotalImport = otherImportsTotal + (Number(importData.value) || 0);
+    // 2. Chặn nhập vượt giá trị hợp đồng cộng phụ lục (chưa VAT)
+    const otherImports = (targetContract.imports || []).filter(imp => imp.id !== importData.id);
+    const over = overAfterChange({ ...targetContract, imports: [...otherImports, importData] }, targetContract);
+    if (over > 0) {
+      showToast(`Không lưu được: vượt giá trị hợp đồng cộng phụ lục ${formatCurrency(over)}.`, 'error');
+      return;
+    }
 
     const commitImport = () => {
       const vb = getVatBreakdown(importData);
@@ -2941,19 +3240,6 @@ export default function App() {
       setImportModal({ open: false, data: null });
       showToast(importData.id ? 'Đã cập nhật đợt nhập!' : 'Đã thêm đợt nhập vật tư!');
     };
-
-    if (effectiveValue > 0 && nextTotalImport > effectiveValue) {
-      const exceedAmount = nextTotalImport - effectiveValue;
-      setConfirmDialog({
-        title: '⚠️ Cảnh báo vượt giá trị Hợp đồng',
-        message: `Tổng giá trị đã nhập (${formatCurrency(nextTotalImport)}) vượt quá giá trị hiệu lực của hợp đồng (${formatCurrency(effectiveValue)}) là ${formatCurrency(exceedAmount)}. Bạn có chắc chắn muốn lưu đợt nhập này không? (Nên lập Phụ lục điều chỉnh giá trị HĐ nếu phát sinh tăng).`,
-        onConfirm: () => {
-          setConfirmDialog(null);
-          commitImport();
-        }
-      });
-      return;
-    }
 
     commitImport();
   };
@@ -3602,11 +3888,10 @@ export default function App() {
       ? formatContractCode(specificContractItem.contractNumber)
       : (order.contractNumber ? formatContractCode(order.contractNumber.split(',')[0]) : '');
 
-    const existingLinked = contracts.find(
-      c =>
-        (targetCode && formatContractCode(c.code) === targetCode) ||
-        (!specificContractItem && c.orderId === order.id)
-    );
+    const srcItem = specificContractItem || { contractNumber: targetCode, contractDate: order.contractDate };
+    const srcRound = getNormalizedOrderRounds(order).find(r => (r.contracts || []).some(rc => rc === specificContractItem || (rc.id && rc.id === specificContractItem?.id))) || {};
+    const existingLinked = findOrderContract(contracts, order, srcRound, srcItem)
+      || (!specificContractItem ? contracts.find(c => c.orderId === order.id) : undefined);
     if (existingLinked) {
       setActiveContractId(existingLinked.id);
       setView('detail');
@@ -3973,6 +4258,19 @@ export default function App() {
             </button>
             )}
 
+            {myPerms.contract !== 'none' && (
+            <button
+              onClick={() => goMenu('reconcile')}
+              className={`w-full flex items-center justify-center md:justify-start gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
+                view === 'reconcile' ? 'bg-slate-700 text-white border border-slate-600 shadow-xs' : 'text-slate-300 hover:bg-slate-700/60 hover:text-white'
+              }`}
+              title="Đối soát với phần mềm công ty"
+            >
+              <FolderCheck size={16} className="shrink-0 text-lime-300" />
+              <span className="hidden md:inline truncate">Đối soát</span>
+            </button>
+            )}
+
             {myPerms.task !== 'none' && (
             <button
               onClick={() => goMenu('tasks')}
@@ -4094,6 +4392,7 @@ export default function App() {
                   {view === 'users' && 'Phân quyền & Tài khoản'}
                   {view === 'weekly' && 'Báo cáo Giao ban tuần'}
                   {view === 'trash' && 'Thùng rác (giữ 30 ngày)'}
+                  {view === 'reconcile' && 'Đối soát với phần mềm công ty'}
                 </h1>
                 <span className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-200/80 border border-slate-300 text-[11px] text-slate-700 font-medium shrink-0">
                   <Calendar size={12} className="text-slate-600" />
@@ -4266,7 +4565,7 @@ export default function App() {
                   <span>Thêm đơn hàng</span>
                 </button>}
               </div>
-            ) : (view !== 'dashboard' && view !== 'weekly' && view !== 'trash' && view !== 'users' && myPerms.contract === 'edit') ? (
+            ) : (view !== 'dashboard' && view !== 'weekly' && view !== 'trash' && view !== 'users' && view !== 'reconcile' && myPerms.contract === 'edit') ? (
               view === 'list' && contractSubTab === 'SUPPLIERS' ? (
                 <button
                   onClick={() =>
@@ -4861,9 +5160,8 @@ export default function App() {
             const isOverContractValue = effMeta.effectiveValue > 0 && totalImported > effMeta.effectiveValue;
             const editable = canEditContract(activeContract);
             const displayCode = formatContractCode(activeContract.code);
-            const linkedOrder = orders.find(
-              o => o.id === activeContract.orderId || (o.contractNumber && formatContractCode(o.contractNumber) === displayCode)
-            );
+            const linkedOrder = orders.find(o => o.id === activeContract.orderId)
+              || orders.find(o => getNormalizedOrderRounds(o).some(r => (r.contracts || []).some(rc => orderContractKeyOf(o, r, rc) === contractKeyOf(activeContract))));
 
             return (
               <div className="max-w-5xl mx-auto space-y-4 pb-8">
@@ -5739,9 +6037,7 @@ export default function App() {
                                   <div className="space-y-1.5">
                                     {rContracts.map((rc, cIdx) => {
                                       const formattedHd = rc.contractNumber ? formatContractCode(rc.contractNumber) : 'Chưa nhập số HĐ';
-                                      const matchedSysContract = contracts.find(
-                                        c => rc.contractNumber && formatContractCode(c.code) === formattedHd
-                                      );
+                                      const matchedSysContract = findOrderContract(contracts, activeOrder, round, rc);
                                       return (
                                         <div key={rc.id || cIdx} className="bg-white p-2.5 rounded-xl border border-purple-200 flex flex-wrap items-center justify-between gap-2 text-xs">
                                           <div className="min-w-0 flex-1">
@@ -5903,6 +6199,142 @@ export default function App() {
           )}
 
           {/* VIEW: THÙNG RÁC */}
+          {/* ===== ĐỐI SOÁT VỚI PHẦN MỀM CÔNG TY ===== */}
+          {view === 'reconcile' && (() => {
+            const isAdmin = currentUser?.role === 'ADMIN';
+            const canSeeOthers = isAdmin || myPerms.contract === 'view';
+            const data = reconcile.data;
+            const badPeriod = !reconcile.from || !reconcile.to || reconcile.from > reconcile.to;
+            const count = (s) => reconcileRows.filter(r => r.status === s).length;
+            const nOk = count('ok');
+            const needLook = reconcileRows.length - nOk;
+            const shown = reconcileRows.filter(r => r.status !== 'ok' || reconcile.showOk);
+            const vnd = (n) => (Number(n) || 0).toLocaleString('vi-VN') + ' đ';
+            const BADGE = {
+              ok: ['Khớp', 'bg-emerald-100 text-emerald-800'],
+              missing: ['Chưa có trên web', 'bg-red-100 text-red-700'],
+              webOnly: ['Chỉ có trên web', 'bg-violet-100 text-violet-800'],
+              other: ['Đang do người khác phụ trách', 'bg-slate-200 text-slate-700']
+            };
+            const ownerName = (c) => users.find(u => u.id === (c.assignedTo || c.createdBy))?.fullName || c.manager || 'người khác';
+            return (
+              <div className="max-w-4xl mx-auto space-y-3">
+                <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs space-y-3">
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-800">Đối soát với phần mềm công ty</h2>
+                    <p className="text-xs text-slate-500">Chọn file Excel xuất từ Báo cáo tổng hợp mua sắm (số 13). Web so cột "Giá trị thực hiện trong kỳ" với tổng các đợt nhập trong kỳ, tính chưa VAT, khớp từng đồng. File chỉ đọc trên máy này, không lưu lên web.</p>
+                  </div>
+                  <div className="flex flex-wrap items-end gap-2 text-xs">
+                    {isAdmin && (
+                      <label className="block">
+                        <span className="block font-semibold text-slate-700 mb-1">Hợp đồng của</span>
+                        <select value={reconcileOwner} onChange={e => setReconcile(prev => ({ ...prev, ownerId: e.target.value }))} className="bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900">
+                          {users.map(u => <option key={u.id} value={u.id}>{u.fullName || u.username}</option>)}
+                        </select>
+                      </label>
+                    )}
+                    <label className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold cursor-pointer ${reconcile.busy ? 'opacity-60 pointer-events-none' : ''}`}>
+                      <Upload size={14} /> {reconcile.busy ? 'Đang đọc…' : data ? 'Chọn file khác' : 'Chọn file Excel'}
+                      <input type="file" accept=".xlsx" className="hidden" onChange={handleReconcileFile} />
+                    </label>
+                  </div>
+                  {reconcile.error && <p className="text-xs font-semibold text-red-600">{reconcile.error}</p>}
+                  {data && (
+                    <div className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2.5 text-xs text-slate-700 space-y-2">
+                      <div className="break-words"><strong>{reconcile.fileName}</strong>: {data.items.length} hợp đồng, tổng {vnd(data.sum)}</div>
+                      {data.total !== null && data.total !== data.sum && (
+                        <div className="font-semibold text-red-600">Cộng các dòng không bằng dòng Tổng cộng trong file ({vnd(data.total)}). File có thể bị thiếu dòng, nên xuất lại.</div>
+                      )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span>Kỳ báo cáo từ</span>
+                        <input type="date" aria-label="Từ ngày" value={reconcile.from} onChange={e => setReconcile(prev => ({ ...prev, from: e.target.value }))} className="bg-white border border-slate-300 rounded-lg px-2 py-1" />
+                        <span>đến</span>
+                        <input type="date" aria-label="Đến ngày" value={reconcile.to} onChange={e => setReconcile(prev => ({ ...prev, to: e.target.value }))} className="bg-white border border-slate-300 rounded-lg px-2 py-1" />
+                      </div>
+                      {!data.period && <div className="font-semibold text-amber-700">Không đọc được kỳ báo cáo trong file. Kiểm tra lại hai ngày ở trên cho đúng kỳ.</div>}
+                      {badPeriod && <div className="font-semibold text-red-600">Kỳ báo cáo chưa đúng: ngày bắt đầu phải trước ngày kết thúc.</div>}
+                    </div>
+                  )}
+                </div>
+
+                {data && !badPeriod && (
+                  <>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="bg-white border border-slate-200 rounded-2xl p-3 shadow-2xs">
+                        <div className="text-xs text-slate-500">Cần xem</div>
+                        <div className={`text-2xl font-bold ${needLook ? 'text-red-600' : 'text-slate-800'}`}>{needLook}</div>
+                        <div className="text-[11px] text-slate-500">{[[count('diff'), 'lệch'], [count('missing'), 'chưa có trên web'], [count('webOnly'), 'chỉ có trên web'], [count('other'), 'của người khác']].filter(x => x[0]).map(x => x.join(' ')).join(' • ') || 'Không có'}</div>
+                      </div>
+                      <div className="bg-white border border-slate-200 rounded-2xl p-3 shadow-2xs">
+                        <div className="text-xs text-slate-500">Khớp từng đồng</div>
+                        <div className="text-2xl font-bold text-emerald-700">{nOk}</div>
+                        <div className="text-[11px] text-slate-500">trên {data.items.length} hợp đồng trong file</div>
+                      </div>
+                    </div>
+
+                    <div className="bg-white border border-slate-200 rounded-2xl shadow-2xs overflow-hidden">
+                      {shown.length === 0 && <div className="p-6 text-center text-sm text-emerald-700 font-semibold">Tất cả hợp đồng đều khớp.</div>}
+                      {shown.map(r => {
+                        const open = reconcile.openId === r.id;
+                        const [label, cls] = r.status === 'diff'
+                          ? [`Web ${r.diff < 0 ? 'thiếu' : 'thừa'} ${vnd(Math.abs(r.diff))}`, 'bg-amber-100 text-amber-900']
+                          : BADGE[r.status];
+                        const canOpen = r.contract && (r.status !== 'other' || canSeeOthers);
+                        return (
+                          <div key={r.id} className="border-t border-slate-100 first:border-t-0">
+                            <button type="button" aria-expanded={open} onClick={() => setReconcile(prev => ({ ...prev, openId: open ? null : r.id }))} className="w-full text-left px-4 py-3 hover:bg-slate-50">
+                              <span className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                                <span className="font-mono font-bold text-sm text-slate-900">HĐ {r.no}</span>
+                                <span className={`px-2 py-0.5 rounded-lg text-[11px] font-bold ${cls}`}>{label}</span>
+                              </span>
+                              <span className="block text-xs text-slate-500 mt-0.5">{r.partner}</span>
+                              <span className="block text-xs text-slate-700 mt-0.5">
+                                {r.file !== null && <>Phần mềm: {vnd(r.file)}</>}
+                                {r.web !== undefined && <>{r.file !== null ? ' • ' : ''}Web: {vnd(r.web)}</>}
+                              </span>
+                            </button>
+                            {open && (
+                              <div className="px-4 pb-4 text-xs text-slate-700 space-y-1.5">
+                                {r.status === 'missing' && <p>Không tìm thấy số hợp đồng này trên web. Kiểm tra số hợp đồng gõ trên web, hoặc thêm hợp đồng và các đợt nhập.</p>}
+                                {r.status === 'webOnly' && <p>Web có đợt nhập trong kỳ nhưng file của phần mềm không có hợp đồng này.</p>}
+                                {r.status === 'other' && <p>Số hợp đồng này có trên web nhưng không do {isAdmin ? 'người đang chọn' : 'bạn'} tạo hay phụ trách{canSeeOthers ? ` (đang là ${ownerName(r.contract)})` : ''}, nên web chưa so.</p>}
+                                {r.sameNo && <p className="font-semibold text-amber-700">Web có HĐ cùng số nhưng ký ngày {formatDate(r.sameNo.signedAt)}, còn phần mềm ghi {formatDate(r.fileSigned)}. Nếu là cùng một hợp đồng thì sửa lại ngày ký trên web.</p>}
+                                {r.inPeriod && (
+                                  <div className="rounded-xl border border-slate-200 divide-y divide-slate-100">
+                                    {r.inPeriod.map((i, n) => (
+                                      <div key={i.id || n} className="flex justify-between gap-3 px-3 py-1.5"><span>{formatDate(i.date)} • hoá đơn {i.invoiceNum || '---'}</span><span className="font-mono shrink-0">{vnd(i.value)}</span></div>
+                                    ))}
+                                    {r.outPeriod.map((i, n) => (
+                                      <div key={`o${i.id || n}`} className="flex justify-between gap-3 px-3 py-1.5 text-slate-500"><span>{formatDate(i.date)} • hoá đơn {i.invoiceNum || '---'}</span><span className="shrink-0">ngoài kỳ, không tính</span></div>
+                                    ))}
+                                    {r.noDate.map((i, n) => (
+                                      <div key={`n${i.id || n}`} className="flex justify-between gap-3 px-3 py-1.5 text-amber-700"><span>Hoá đơn {i.invoiceNum || '---'}</span><span className="shrink-0">chưa ghi ngày, không tính</span></div>
+                                    ))}
+                                    <div className="flex justify-between gap-3 px-3 py-1.5 font-bold"><span>Tổng trong kỳ trên web (chưa VAT)</span><span className="font-mono shrink-0">{vnd(r.web)}</span></div>
+                                  </div>
+                                )}
+                                {canOpen && (
+                                  <button type="button" onClick={() => { setActiveContractId(r.contract.id); setView('detail'); }} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-300 hover:bg-slate-50 font-semibold text-blue-700">
+                                    <ExternalLink size={13} /> Mở hợp đồng
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                      {nOk > 0 && (
+                        <button type="button" onClick={() => setReconcile(prev => ({ ...prev, showOk: !prev.showOk }))} className="w-full px-4 py-2.5 border-t border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700">
+                          {reconcile.showOk ? 'Ẩn các hợp đồng khớp' : `Hiện cả ${nOk} hợp đồng khớp`}
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+            );
+          })()}
+
           {view === 'trash' && (() => {
             const kinds = [
               { key: 'ALL', label: 'Tất cả' }, { key: 'order', label: 'Đơn hàng' }, { key: 'contract', label: 'Hợp đồng' },
@@ -7617,7 +8049,7 @@ export default function App() {
       {contractModal.open && (() => {
         const d = contractModal.data;
         const liveContractDup = (d?.code || '').trim()
-          ? contracts.find(c => c.id !== d.id && normalizeContractNo(c.code) === normalizeContractNo(d.code))
+          ? contracts.find(c => c.id !== d.id && contractKeyOf(c) === contractKeyOf(d))
           : null;
         const vb = getVatBreakdown(d);
         const q = (d.partner || '').trim().toLowerCase();
@@ -7668,7 +8100,7 @@ export default function App() {
                   </div>
                   {(contractModal.codeError || liveContractDup) && (
                     <p className="text-[11px] text-red-600 mt-1">
-                      {contractModal.codeError || `Số hợp đồng ${formatContractCode(d.code)} đã tồn tại${liveContractDup.partner ? ` (NCC: ${liveContractDup.partner})` : ''}!`}
+                      {contractModal.codeError || `Số hợp đồng ${formatContractCode(d.code)} ký năm ${docYear(d.signedAt)} đã tồn tại${liveContractDup.partner ? ` (NCC: ${liveContractDup.partner})` : ''}!`}
                     </p>
                   )}
                 </div>
@@ -7729,7 +8161,7 @@ export default function App() {
                       required
                       type="date"
                       value={d.signedAt}
-                      onChange={e => setContractModal({ ...contractModal, data: { ...d, signedAt: e.target.value } })}
+                      onChange={e => setContractModal({ ...contractModal, codeError: '', data: { ...d, signedAt: e.target.value } })}
                       className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
                     />
                   </div>
@@ -7990,6 +8422,19 @@ export default function App() {
                       </select>
                     </div>
                   </div>
+
+                  {(() => {
+                    const other = (activeContract?.imports || []).filter(imp => imp.id !== d.id);
+                    const over = activeContract ? overAfterChange({ ...activeContract, imports: [...other, d] }, activeContract) : 0;
+                    if (!over) return null;
+                    return (
+                      <p className="text-red-600 font-semibold">
+                        {getContractEffectiveMeta(activeContract).effectiveValue > 0
+                          ? `Vượt giá trị hợp đồng cộng phụ lục ${formatCurrency(over)}. Kiểm tra lại số tiền, hoặc thêm phụ lục tăng giá trị trước.`
+                          : 'Hợp đồng này chưa có giá trị. Bấm "Sửa HĐ" nhập giá trị trước rồi mới thêm đợt nhập.'}
+                      </p>
+                    );
+                  })()}
 
                   {String(d.vatRate) === 'MIXED' ? (
                     <div className="grid grid-cols-2 gap-3">
