@@ -1568,7 +1568,7 @@ const AUDIT_FIELD_LABELS = {
   tmtkDate: 'Ngày TMTK', tmtkExpiryDate: 'Hết hạn TMTK', estimateDate: 'Ngày dự toán', decisionNumber: 'Số QĐ',
   decisionDate: 'Ngày QĐ', rounds: 'Đợt chào giá / hợp đồng', docs: 'Hồ sơ scan', code: 'Số HĐ', name: 'Tên',
   partner: 'Nhà cung cấp', totalValue: 'Giá trị', vatRate: 'Thuế VAT', signedAt: 'Ngày ký', expiresAt: 'Ngày hết hạn',
-  imports: 'Đợt nhập hàng', settlement: 'Quyết toán', appendices: 'Phụ lục', assignedTo: 'Người phụ trách',
+  imports: 'Đợt nhập hàng', settlement: 'Quyết toán', liquidationCert: 'Giấy xác nhận hàng thanh lý', vehicleOrder: 'Lệnh cho xe ra/vào', appendices: 'Phụ lục', assignedTo: 'Người phụ trách',
   title: 'Tiêu đề', description: 'Nội dung', dueDate: 'Hạn hoàn thành', startDate: 'Ngày bắt đầu',
   subtasks: 'Người thực hiện / tiến độ', remindAt: 'Giờ nhắc', note: 'Ghi chú', driveUrl: 'Link file', fileName: 'Tên file',
   phone: 'Điện thoại', email: 'Email', address: 'Địa chỉ', taxCode: 'Mã số thuế'
@@ -1989,10 +1989,10 @@ export default function App() {
   const [settlementPrintModal, setSettlementPrintModal] = useState({
     open: false,
     contract: null,
-    docType: 'SETTLEMENT_CERT', // SETTLEMENT_CERT | LIQUIDATION_CERT | CONTRACT_SUMMARY | PAYMENT_REQUEST
+    docType: 'SETTLEMENT_CERT', // SETTLEMENT_CERT | LIQUIDATION_CERT | CONTRACT_SUMMARY | PAYMENT_REQUEST | VEHICLE_ORDER
     includeAppendix: false,
-    adjustDate: '', // ngày làm việc với bên B (Xác nhận hàng thanh lý)
-    vat10Items: '',
+    veh: null, // các ô của Lệnh cho xe ra/vào, mỗi hợp đồng nhớ lệnh gần nhất
+    liq: null, // các ô của giấy Xác nhận hàng thanh lý, lưu theo từng hợp đồng
     signerManager: 'Nguyễn Ánh Dương',
     signerCreator: '',
     progressComment: 'Nhà cung cấp giao hàng đảm bảo đúng tiến độ theo yêu cầu của Công ty.',
@@ -4026,6 +4026,40 @@ export default function App() {
     });
   };
 
+  // Các ô người dùng điền trên giấy Xác nhận hàng thanh lý: lấy bản đã lưu, chưa có thì lấy mặc định
+  const liquidationFields = (contract) => {
+    const saved = contract?.liquidationCert || {};
+    return {
+      adjustDate: saved.adjustDate || '',
+      vat10Items: saved.vat10Items || '',
+      progressComment: saved.progressComment ?? 'Nhà cung cấp giao hàng đảm bảo đúng tiến độ theo yêu cầu của Công ty.',
+      signerManager: saved.signerManager ?? 'Nguyễn Ánh Dương',
+      signerCreator: saved.signerCreator ?? (currentUser?.fullName || '')
+    };
+  };
+  const isLiquidationSaved = (contract, liq) => !!contract?.liquidationCert && stableStringify(liquidationFields(contract)) === stableStringify(liq);
+  const saveLiquidationCert = (contract, liq) => {
+    if (!canEditContract(contract) || isLiquidationSaved(contract, liq)) return false;
+    setContracts(prev => prev.map(c => (c.id === contract.id ? { ...c, liquidationCert: { ...liq } } : c)));
+    return true;
+  };
+
+  // Lệnh cho xe ra/vào: lấy lệnh gần nhất đã lưu của hợp đồng, chưa có thì lấy mặc định
+  const vehicleFields = (contract) => ({
+    orderNo: '', orderDate: getToday(), safetyNo: '', safetyDate: '',
+    driver: '', idNumber: '', idDate: '', idPlace: 'Cục trưởng cục cảnh sát quản lý hành chính về trật tự xã hội',
+    plate: '', goods: (contract?.name || '').replace(/^(?:mua sắm|cung cấp|mua)\s+/i, ''), place: 'Giao tại kho vật tư Công ty cổ phần than Cao Sơn - TKV',
+    timeFrom: '07h30', timeTo: '16h', deliveryDate: getToday(),
+    receivers: '- PGĐ sx; PGĐ An toàn\n- Các phòng KB, AT;\n- Lưu: VT, VTưM2.', signTitle: 'KT.GIÁM ĐỐC\nPHÓ GIÁM ĐỐC', signer: '',
+    ...(contract?.vehicleOrder || {})
+  });
+  const isVehicleSaved = (contract, veh) => !!contract?.vehicleOrder && stableStringify(vehicleFields(contract)) === stableStringify(veh);
+  const saveVehicleOrder = (contract, veh) => {
+    if (!canEditContract(contract) || isVehicleSaved(contract, veh)) return false;
+    setContracts(prev => prev.map(c => (c.id === contract.id ? { ...c, vehicleOrder: { ...veh } } : c)));
+    return true;
+  };
+
   const handleOpenPrintContract = (contract, defaultDocType = null, targetImportId = null) => {
     const st = calculateStatus(contract);
     const isSettlementReady = st.key === 'NEED_SETTLEMENT' || st.key === 'SETTLED';
@@ -4047,8 +4081,8 @@ export default function App() {
       contract,
       docType: defaultDocType || (isSettlementReady ? 'SETTLEMENT_CERT' : 'CONTRACT_SUMMARY'),
       includeAppendix: hasAppendices,
-      adjustDate: '',
-      vat10Items: '',
+      liq: liquidationFields(contract),
+      veh: vehicleFields(contract),
       signerManager: 'Nguyễn Ánh Dương',
       signerCreator: currentUser?.fullName || '',
       progressComment: 'Nhà cung cấp giao hàng đảm bảo đúng tiến độ theo yêu cầu của Công ty.',
@@ -4930,7 +4964,7 @@ export default function App() {
       <style>{`
         @page {
           size: ${settlementPrintModal.docType === 'PAYMENT_REQUEST' ? 'A5 landscape' : 'A4 portrait'};
-          margin: ${settlementPrintModal.docType === 'PAYMENT_REQUEST' ? '8mm 10mm 8mm 12mm' : settlementPrintModal.docType === 'LIQUIDATION_CERT' ? '20mm 20mm 20mm 30mm' : '18mm 12mm 18mm 15mm'};
+          margin: ${settlementPrintModal.docType === 'PAYMENT_REQUEST' ? '8mm 10mm 8mm 12mm' : settlementPrintModal.docType === 'VEHICLE_ORDER' ? '20mm 14mm 20mm 22mm' : settlementPrintModal.docType === 'LIQUIDATION_CERT' ? '20mm 20mm 20mm 30mm' : '18mm 12mm 18mm 15mm'};
         }
         @media print {
           body * {
@@ -7846,6 +7880,39 @@ export default function App() {
         const lastImportDate = importsList.length > 0
           ? importsList.map(i => i.date).filter(Boolean).sort().slice(-1)[0]
           : '';
+        const liq = settlementPrintModal.liq || liquidationFields(c);
+        const setLiq = (patch) => setSettlementPrintModal(prev => ({ ...prev, liq: { ...liq, ...patch } }));
+        const liqContract = contracts.find(x => x.id === c.id) || c; // bản mới nhất, để biết đã lưu chưa
+        const isLiq = settlementPrintModal.docType === 'LIQUIDATION_CERT';
+        const veh = settlementPrintModal.veh || vehicleFields(c);
+        const setVeh = (patch) => setSettlementPrintModal(prev => ({ ...prev, veh: { ...veh, ...patch } }));
+        const isVeh = settlementPrintModal.docType === 'VEHICLE_ORDER';
+        const formSaved = isLiq ? isLiquidationSaved(liqContract, liq) : isVeh ? isVehicleSaved(liqContract, veh) : false;
+        const saveForm = () => (isLiq ? saveLiquidationCert(liqContract, liq) : isVeh ? saveVehicleOrder(liqContract, veh) : false);
+        const dots = '....................';
+        const vehInput = (label, key, extra = {}) => (
+          <label className="block">
+            <span className="block text-[11px] font-bold text-slate-600 mb-0.5">{label}</span>
+            <input
+              type="text"
+              {...extra}
+              value={veh[key]}
+              onChange={(e) => setVeh({ [key]: e.target.value })}
+              className="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5 text-slate-800"
+            />
+          </label>
+        );
+        const vehArea = (label, key) => (
+          <label className="block">
+            <span className="block text-[11px] font-bold text-slate-600 mb-0.5">{label}</span>
+            <textarea
+              rows={3}
+              value={veh[key]}
+              onChange={(e) => setVeh({ [key]: e.target.value })}
+              className="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5 text-slate-800"
+            />
+          </label>
+        );
         const isCustomInvoice = settlementPrintModal.selectedImportId === 'CUSTOM';
         const selectedImp = !isCustomInvoice
           ? (importsList.find(i => i.id === settlementPrintModal.selectedImportId) || importsList[importsList.length - 1] || null)
@@ -7910,13 +7977,32 @@ export default function App() {
                     >
                       Giấy đề nghị thanh toán
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setSettlementPrintModal({ ...settlementPrintModal, docType: 'VEHICLE_ORDER' })}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold ${
+                        settlementPrintModal.docType === 'VEHICLE_ORDER' ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600'
+                      }`}
+                    >
+                      Lệnh cho xe ra/vào
+                    </button>
                   </div>
                 </div>
 
                 <div className="flex items-center gap-2">
+                  {(isLiq || isVeh) && canEditContract(liqContract) && (
+                    <button
+                      type="button"
+                      disabled={formSaved}
+                      onClick={() => { if (saveForm()) showToast(isLiq ? 'Đã lưu giấy xác nhận.' : 'Đã lưu lệnh cho xe.'); }}
+                      className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 disabled:bg-slate-100 disabled:text-slate-600 text-white text-xs font-bold"
+                    >
+                      {formSaved ? 'Đã lưu' : 'Lưu'}
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => window.print()}
+                    onClick={() => { saveForm(); window.print(); }}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold shadow-md"
                   >
                     <Printer size={14} />{' '}
@@ -7986,8 +8072,8 @@ export default function App() {
                     <span className="block text-[11px] font-bold text-slate-600 mb-0.5">Ngày làm việc với bên B</span>
                     <input
                       type="date"
-                      value={settlementPrintModal.adjustDate}
-                      onChange={(e) => setSettlementPrintModal({ ...settlementPrintModal, adjustDate: e.target.value })}
+                      value={liq.adjustDate}
+                      onChange={(e) => setLiq({ adjustDate: e.target.value })}
                       className="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5 text-slate-800"
                     />
                   </label>
@@ -7997,8 +8083,8 @@ export default function App() {
                     <input
                       type="text"
                       placeholder="VD: 8; 24"
-                      value={settlementPrintModal.vat10Items}
-                      onChange={(e) => setSettlementPrintModal({ ...settlementPrintModal, vat10Items: e.target.value })}
+                      value={liq.vat10Items}
+                      onChange={(e) => setLiq({ vat10Items: e.target.value })}
                       className="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5 text-slate-800"
                     />
                   </label>
@@ -8007,8 +8093,8 @@ export default function App() {
                     <span className="block text-[11px] font-bold text-slate-600 mb-0.5">Tiến độ giao</span>
                     <input
                       type="text"
-                      value={settlementPrintModal.progressComment}
-                      onChange={(e) => setSettlementPrintModal({ ...settlementPrintModal, progressComment: e.target.value })}
+                      value={liq.progressComment}
+                      onChange={(e) => setLiq({ progressComment: e.target.value })}
                       className="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5 text-slate-800"
                     />
                   </label>
@@ -8016,8 +8102,8 @@ export default function App() {
                     <span className="block text-[11px] font-bold text-slate-600 mb-0.5">Ký Phòng Vật Tư</span>
                     <input
                       type="text"
-                      value={settlementPrintModal.signerManager}
-                      onChange={(e) => setSettlementPrintModal({ ...settlementPrintModal, signerManager: e.target.value })}
+                      value={liq.signerManager}
+                      onChange={(e) => setLiq({ signerManager: e.target.value })}
                       className="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5 text-slate-800"
                     />
                   </label>
@@ -8025,12 +8111,44 @@ export default function App() {
                     <span className="block text-[11px] font-bold text-slate-600 mb-0.5">Người Lập</span>
                     <input
                       type="text"
-                      value={settlementPrintModal.signerCreator}
-                      onChange={(e) => setSettlementPrintModal({ ...settlementPrintModal, signerCreator: e.target.value })}
+                      value={liq.signerCreator}
+                      onChange={(e) => setLiq({ signerCreator: e.target.value })}
                       className="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5 text-slate-800"
                     />
                   </label>
                   {importsList.length === 0 && <p className="sm:col-span-2 lg:col-span-5 text-red-600 font-semibold">Hợp đồng chưa có đợt nhập nào nên giá trị thực hiện đang bằng 0.</p>}
+                </div>
+              )}
+
+              {isVeh && (
+                <div className="pt-1 text-xs space-y-2.5 max-h-[42vh] overflow-y-auto">
+                  {veh.deliveryDate && veh.deliveryDate < getToday() && (
+                    <p className="text-red-600 font-semibold">Lệnh đang ghi ngày giao {formatDate(veh.deliveryDate)}, đã qua. Chuyến mới thì sửa lại ngày.</p>
+                  )}
+                  <div className="grid grid-cols-2 lg:grid-cols-6 gap-2.5">
+                    {vehInput('Số lệnh', 'orderNo', { placeholder: 'Để trống để ghi tay' })}
+                    {vehInput('Ngày ký lệnh', 'orderDate', { type: 'date' })}
+                    {vehInput('Ngày giao hàng', 'deliveryDate', { type: 'date' })}
+                    {vehInput('Từ giờ', 'timeFrom')}
+                    {vehInput('Đến giờ', 'timeTo')}
+                    {vehInput('Số xe', 'plate', { placeholder: 'VD: 14C-20614' })}
+                    {vehInput('Người giao hàng', 'driver')}
+                    {vehInput('Số CCCD', 'idNumber', { inputMode: 'numeric' })}
+                    {vehInput('Ngày cấp CCCD', 'idDate', { type: 'date' })}
+                    {vehInput('Hàng hóa', 'goods')}
+                    {vehInput('Số QĐ huấn luyện an toàn', 'safetyNo', { placeholder: 'VD: 12022' })}
+                    {vehInput('Ngày QĐ an toàn', 'safetyDate', { type: 'date' })}
+                  </div>
+                  <details>
+                    <summary className="cursor-pointer font-semibold text-blue-700">Sửa nơi cấp CCCD, địa điểm, nơi nhận, người ký</summary>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-2">
+                      {vehInput('Nơi cấp CCCD', 'idPlace')}
+                      {vehInput('Địa điểm', 'place')}
+                      {vehInput('Tên người ký', 'signer', { placeholder: 'Để trống nếu không in tên' })}
+                      {vehArea('Nơi nhận', 'receivers')}
+                      {vehArea('Chức danh người ký', 'signTitle')}
+                    </div>
+                  </details>
                 </div>
               )}
 
@@ -8179,7 +8297,9 @@ export default function App() {
                 className={
                   settlementPrintModal.docType === 'PAYMENT_REQUEST'
                     ? 'w-full max-w-[210mm] min-h-[148mm] bg-white shadow-2xl pt-[8mm] pb-[8mm] pl-[12mm] pr-[10mm] text-black text-[11.5pt]'
-                    : settlementPrintModal.docType === 'LIQUIDATION_CERT'
+                    : isVeh
+                    ? 'w-full max-w-[210mm] min-h-[297mm] bg-white shadow-2xl py-[20mm] pl-[22mm] pr-[14mm] text-black text-[13pt]'
+                    : isLiq
                     ? 'w-full max-w-[210mm] min-h-[297mm] bg-white shadow-2xl p-[20mm] pl-[30mm] text-black text-[13pt]'
                     : 'w-full max-w-[210mm] min-h-[297mm] bg-white shadow-2xl pt-[18mm] pb-[18mm] pl-[15mm] pr-[12mm] text-black text-[14pt]'
                 }
@@ -8340,9 +8460,9 @@ export default function App() {
                       <p style={{ textIndent: '1.27cm' }}>- Thời gian giao hàng theo hợp đồng{effMeta.effectiveExpiresAt !== c.expiresAt ? ' (và phụ lục)' : ''} đến hết ngày {formatDate(effMeta.effectiveExpiresAt)}.</p>
                       <p style={{ textIndent: '1.27cm' }}>- Thời gian giao hàng đợt cuối: ngày {longDateText(lastImportDate)}.</p>
                       <p style={{ textIndent: '1.27cm' }}>
-                        - Ngày {slashDateText(settlementPrintModal.adjustDate)} Công ty làm việc với bên B v/v điều chỉnh giảm số lượng và giá trị hợp đồng, hai bên đã thống nhất với giá trị hợp đồng sau điều chỉnh: {formatNumberPlain(execGrandTotal)} đồng (đã bao gồm VAT)
+                        - Ngày {slashDateText(liq.adjustDate)} Công ty làm việc với bên B v/v điều chỉnh giảm số lượng và giá trị hợp đồng, hai bên đã thống nhất với giá trị hợp đồng sau điều chỉnh: {formatNumberPlain(execGrandTotal)} đồng (đã bao gồm VAT)
                       </p>
-                      <p style={{ textIndent: '1.27cm' }}>- Tiến độ giao: <em>{settlementPrintModal.progressComment}</em></p>
+                      <p style={{ textIndent: '1.27cm' }}>- Tiến độ giao: <em>{liq.progressComment}</em></p>
                       <p style={{ textIndent: '1.27cm' }}>2. Về giá trị thực hiện:</p>
                       <div className="flex justify-between items-baseline gap-3" style={{ paddingLeft: '1.27cm' }}>
                         <span>- Giá trị sau điều chỉnh hợp đồng (Đã bao gồm VAT):</span>
@@ -8365,7 +8485,7 @@ export default function App() {
                       )}
                       {execVat10 > 0 && (
                       <div className="flex justify-between items-baseline gap-3" style={{ paddingLeft: '1.7cm' }}>
-                        <span>+ Giá trị thuế VAT 10%{settlementPrintModal.vat10Items.trim() ? ` (Mục ${settlementPrintModal.vat10Items.trim()})` : ''}:</span>
+                        <span>+ Giá trị thuế VAT 10%{liq.vat10Items.trim() ? ` (Mục ${liq.vat10Items.trim()})` : ''}:</span>
                         <span className="tabular-nums whitespace-nowrap">{formatNumberPlain(execVat10)} (đồng)</span>
                       </div>
                       )}
@@ -8381,12 +8501,58 @@ export default function App() {
                       <div>
                         <div className="font-bold">Phòng Vật Tư</div>
                         <div className="h-24"></div>
-                        <div className="italic">{settlementPrintModal.signerManager}</div>
+                        <div className="italic">{liq.signerManager}</div>
                       </div>
                       <div>
                         <div className="font-bold">Người Lập</div>
                         <div className="h-24"></div>
-                        <div className="italic">{settlementPrintModal.signerCreator}</div>
+                        <div className="italic">{liq.signerCreator}</div>
+                      </div>
+                    </div>
+                  </div>
+                ) : settlementPrintModal.docType === 'VEHICLE_ORDER' ? (
+                  <div style={{ lineHeight: 1.45 }}>
+                    <div className="flex justify-between items-start text-center text-[11pt] leading-snug gap-2">
+                      <div className="whitespace-nowrap">
+                        <div>TẬP ĐOÀN CÔNG NGHIỆP</div>
+                        <div>THAN - KHOÁNG SẢN VIỆT NAM</div>
+                        <div className="font-bold">CÔNG TY CỔ PHẦN THAN CAO SƠN - TKV</div>
+                        <div className="w-28 mx-auto border-b border-black mt-0.5" />
+                        <div className="mt-2 text-[12pt]">Số: {veh.orderNo.trim() || '............'}/L-TCS-VT</div>
+                      </div>
+                      <div className="whitespace-nowrap">
+                        <div className="font-bold">CỘNG HOÀ XÃ HỘI CHỦ NGHĨA VIỆT NAM</div>
+                        <div className="font-bold text-[12pt]">Độc lập - Tự do - Hạnh phúc</div>
+                        <div className="w-36 mx-auto border-b border-black mt-0.5" />
+                        <div className="italic mt-4 text-[12.5pt]">Cửa Ông, ngày {longDateText(veh.orderDate)}</div>
+                      </div>
+                    </div>
+
+                    <div className="text-center font-bold mt-8 mb-5">LỆNH CHO XE RA/VÀO CÔNG TY</div>
+
+                    <div className="text-justify pl-[8mm] pr-[6mm]">
+                      <p style={{ textIndent: '1.27cm' }}>- Căn cứ hợp đồng số: {displayCode.replace(/\/HĐ-TCS-KH$/i, '')} ngày {slashDateText(c.signedAt)} đã ký giữa Công ty cổ phần than Cao Sơn với {c.partner}.</p>
+                      <p style={{ textIndent: '1.27cm' }}>- Căn cứ giấy giới thiệu của {c.partner}.</p>
+                      <p style={{ textIndent: '1.27cm' }}>- Căn cứ Quyết định số: {veh.safetyNo.trim() ? (veh.safetyNo.includes('/') ? veh.safetyNo.trim() : `${veh.safetyNo.trim()}/QĐ-TCS-KTAT`) : '............/QĐ-TCS-KTAT'} ngày {slashDateText(veh.safetyDate)} V/v công nhận kết quả huấn luyện an toàn của Công ty cổ phần than Cao Sơn - TKV.</p>
+                      <p style={{ textIndent: '1.27cm' }}>Giám đốc Công ty cho phép cán bộ, thiết bị của {c.partner} được ra vào giao hàng hóa cụ thể:</p>
+                      <p style={{ textIndent: '1.27cm' }}>1. Tên người giao hàng: {veh.driver.trim() || dots}; Căn cước công dân: {veh.idNumber.trim() || dots} ngày {slashDateText(veh.idDate)} {veh.idPlace.trim()}.</p>
+                      <p style={{ textIndent: '1.27cm' }}>2. Thiết bị vận chuyển: Số xe {veh.plate.trim() || dots};</p>
+                      <p style={{ textIndent: '1.27cm' }}>3. Hàng hóa: Giao {veh.goods.trim() || dots} (có hóa đơn kèm theo).</p>
+                      <p style={{ textIndent: '1.27cm' }}>4. Địa điểm: {veh.place.trim() || dots}</p>
+                      <p style={{ textIndent: '1.27cm' }}>5. Thời gian: Từ {veh.timeFrom.trim() || '......'} đến {veh.timeTo.trim() || '......'} ngày {longDateText(veh.deliveryDate)}.</p>
+                      <p style={{ textIndent: '1.27cm' }}>Yêu cầu Nhà cung cấp cho xe ra vào khai trường thực hiện nghiêm theo các quy định của Công ty.</p>
+                      <p style={{ textIndent: '1.27cm' }}>Tổ chức thực hiện: Các phòng ĐKSX, KB, AT, VT căn cứ thực hiện theo quy định ./.</p>
+                    </div>
+
+                    <div className="grid grid-cols-2 mt-6 pl-[8mm] pr-[6mm] break-inside-avoid">
+                      <div className="text-[11pt] leading-snug">
+                        <div className="font-bold italic">Nơi nhận</div>
+                        <div className="whitespace-pre-line">{veh.receivers}</div>
+                      </div>
+                      <div className="text-center">
+                        <div className="font-bold whitespace-pre-line">{veh.signTitle}</div>
+                        <div className="h-24"></div>
+                        <div className="font-bold">{veh.signer}</div>
                       </div>
                     </div>
                   </div>
