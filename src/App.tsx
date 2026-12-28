@@ -177,6 +177,17 @@ const getVatBreakdown = (item) => {
   };
 };
 
+// Ngày viết trong văn bản: "02 tháng 7 năm 2026" (ngày dưới 10 và tháng 1, 2 thêm số 0)
+const longDateText = (value) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value || ''));
+  if (!m) return '..... tháng ..... năm ........';
+  return `${m[3]} tháng ${Number(m[2]) < 3 ? m[2] : Number(m[2])} năm ${m[1]}`;
+};
+const slashDateText = (value) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value || ''));
+  return m ? `${m[3]}/${Number(m[2]) < 3 ? m[2] : Number(m[2])}/${m[1]}` : '..../..../........';
+};
+
 const formatNumberPlain = (val) => {
   const num = Number(val) || 0;
   return Math.round(num).toLocaleString('vi-VN');
@@ -646,7 +657,7 @@ const parseReport13 = (sheets) => {
 };
 
 // So từng hợp đồng. Trả về danh sách đã xếp: cần xem trước, khớp sau.
-const reconcileReport = ({ items, contracts, ownerId, from, to }) => {
+const reconcileReport = ({ items, contracts, ownerId, from, to, others = [] }) => {
   const cents = (n) => Math.round((Number(n) || 0) * 100);
   const isMine = (c) => c.createdBy === ownerId || c.assignedTo === ownerId;
   const measure = (c) => {
@@ -673,6 +684,7 @@ const reconcileReport = ({ items, contracts, ownerId, from, to }) => {
   const out = items.map((it, i) => {
     const c = match.get(i);
     const base = { id: `f${i}`, no: it.no, partner: it.partner, file: it.amount, contract: c || null };
+    if (!c && others.includes(i)) return { ...base, status: 'other' }; // máy chủ báo: có trên web nhưng của người khác
     if (!c) return { ...base, status: 'missing', sameNo: (byKey[it.key] || []).find(x => !used.has(x.id) && isMine(x)) || null, fileSigned: it.signedAt };
     if (!isMine(c)) return { ...base, status: 'other' };
     const m = measure(c);
@@ -680,13 +692,383 @@ const reconcileReport = ({ items, contracts, ownerId, from, to }) => {
     return { ...base, ...m, diff, status: diff === 0 ? 'ok' : 'diff' };
   });
   contracts.forEach(c => {
-    if (used.has(c.id) || !isMine(c)) return;
+    if (used.has(c.id) || !isMine(c) || c.isSale) return;
     const m = measure(c);
     if (m.inPeriod.length === 0) return;
     out.push({ id: `w${c.id}`, no: c.code, partner: c.partner, file: null, contract: c, ...m, status: 'webOnly' });
   });
   const rank = { diff: 0, missing: 1, webOnly: 2, other: 3, ok: 4 };
   return out.sort((a, b) => rank[a.status] - rank[b.status] || Math.abs(b.diff || 0) - Math.abs(a.diff || 0));
+};
+
+// ====== ĐỌC HỢP ĐỒNG / HOÁ ĐƠN TỪ FILE PDF ======
+// Đọc ngay trên máy người dùng: file không gửi cho bên thứ ba. Trình duyệt chỉ tải bộ đọc (thư viện mã nguồn mở) về máy.
+const OWN_TAX_CODE = '5702053837'; // Công ty CP Than Cao Sơn - TKV
+// Mã số thuế in sẵn trên hoá đơn nhưng không phải bên mua / bên bán: Tập đoàn TKV, các hãng phần mềm hoá đơn
+const IGNORED_TAX_CODES = ['5700100256', '0101243150', '0104128565', '0105987432', '0101300842', '0106026495', '0101360697'];
+const PDF_LIB = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/legacy/build/';
+const OCR_LIB = 'https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/';
+const OCR_CORE = 'https://cdn.jsdelivr.net/npm/tesseract.js-core@6.1.2';
+const OCR_LANG = 'https://cdn.jsdelivr.net/npm/@tesseract.js-data/vie@1.0.0/4.0.0_best_int';
+const PDF_MAX_OCR_PAGES = 10;
+
+// Bỏ dấu nhưng giữ nguyên độ dài chuỗi, để vị trí tìm được dùng lại trên chuỗi gốc
+const pdfFold = (s) => Array.from(String(s || '')).map(ch => {
+  if ('đĐðÐ'.includes(ch)) return 'd';
+  const base = ch.normalize('NFD')[0].toLowerCase();
+  return base.length === ch.length ? base : ch;
+}).join('');
+
+// Bộ nhận dạng chữ hay nuốt dấu cách ("Sốtàikhoản"): tách lại các cụm từ cần tìm
+const PDF_PHRASES = ['so tai khoan', 'ma so thue', 'ngan hang', 'dia chi', 'dien thoai', 'ben mua', 'ben ban', 'cong ty', 'hop dong', 'thoi gian', 'thoi han', 'giao hang',
+  'thuc hien', 'den het ngay', 'het ngay', 'gia hop dong', 'chua bao gom', 'da bao gom', 'bao gom thue', 'cong tien hang', 'tien thue', 'hom nay', 'can cu', 'cao son', 'tong cong', 'tien thanh toan', 'ten don vi', 'nguoi mua hang'];
+const pdfUnglue = (text) => PDF_PHRASES.reduce((t, phrase) => {
+  const words = phrase.split(' ');
+  const re = new RegExp(words.join('( ?)'), 'g');
+  const f = pdfFold(t);
+  let out = '', last = 0, m;
+  while ((m = re.exec(f))) {
+    if (!m.slice(1).some(g => g === '')) continue;
+    let at = m.index;
+    out += t.slice(last, at);
+    words.forEach((w, i) => { out += (i ? ' ' : '') + t.slice(at, at + w.length); at += w.length + (m[i + 1] || '').length; });
+    if (/[a-z]/.test(f[at] || '')) out += ' ';
+    last = at;
+  }
+  return out + t.slice(last);
+}, text);
+
+// Mã số thuế Việt Nam có số kiểm tra ở cuối: đọc nhầm 1 chữ số là phát hiện được
+const isTaxCode = (s) => {
+  if (!/^\d{10}$/.test(s)) return false;
+  const sum = [31, 29, 23, 19, 17, 13, 7, 5, 3].reduce((t, w, i) => t + w * Number(s[i]), 0);
+  return 10 - (sum % 11) === Number(s[9]);
+};
+
+const pdfAmounts = (s) => {
+  const out = [];
+  const re = /\d{1,3}(?:[.,]\d{3})+(?![\d])|\d{4,}/g;
+  let m;
+  while ((m = re.exec(s))) { const n = Number(m[0].replace(/[.,]/g, '')); if (n >= 1000 && n < 1e13) out.push(n); }
+  return out;
+};
+
+const pdfDate = (d, m, y) => {
+  const dd = Number(d), mm = Number(m), yy = Number(y);
+  const t = new Date(Date.UTC(yy, mm - 1, dd));
+  if (t.getUTCFullYear() !== yy || t.getUTCMonth() !== mm - 1 || t.getUTCDate() !== dd) return '';
+  return `${yy}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+};
+
+const pdfLongDate = (f) => {
+  const re = /ngay\s*(?:\([a-z]+\))?\s*:?\s*(\d{1,2})\s*thang\s*(?:\([a-z]+\))?\s*(\d{1,2})\s*nam\s*(?:\([a-z]+\))?\s*(20\d\d)/g;
+  let m;
+  while ((m = re.exec(f))) { const d = pdfDate(m[1], m[2], m[3]); if (d) return d; }
+  return '';
+};
+
+// Tìm bộ ba tiền hàng + thuế = tổng, thuế đúng 5/8/10% tiền hàng. Chỉ nhận số tiền khi ba số khớp nhau.
+const pdfMoney = (text, f) => {
+  const near = (labels) => {
+    for (const re of labels) {
+      const g = new RegExp(re, 'g');
+      let m;
+      while ((m = g.exec(f))) {
+        const tail = text.slice(m.index + m[0].length);
+        const line = pdfAmounts(tail.split('\n')[0]);
+        if (line.length) return line[line.length - 1];
+        const next = pdfAmounts(tail.split('\n').slice(1, 2).join(''));
+        if (next.length) return next[next.length - 1];
+      }
+    }
+    return null;
+  };
+  const fits = (n, v, t) => n > 0 && Math.abs(n + v - t) <= 1;
+  const rateOf = (n, v) => ['8', '10', '5'].find(r => Math.abs(n * Number(r) / 100 - v) <= Math.max(5, n * 0.000001)) || null;
+  let net = near(['gia hop dong chua (?:bao gom )?thue', 'cong tien hang', 'tong tien (?:hang )?(?:chua|truoc) (?:co )?thue', 'thanh tien (?:chua|truoc) (?:co )?thue', 'chua (?:bao gom|co) thue']);
+  let vat = near(['tien thue gtgt', 'tong tien thue', 'tien thue', 'thue gtgt', 'thue vat']);
+  let total = near(['tong (?:cong )?(?:so )?tien thanh toan', 'tong cong thanh toan', 'gia hop dong da (?:bao gom )?thue', 'da (?:bao gom|co) thue', 'tong cong', 'tong thanh toan']);
+  let ok = net && vat && total && fits(net, vat, total);
+  let rate = ok ? rateOf(net, vat) : null;
+  if (!ok || !rate) {
+    const all = Array.from(new Set(pdfAmounts(text))).filter(n => n < 1e12).sort((a, b) => b - a).slice(0, 400);
+    const has = new Set(all);
+    let best = null;
+    for (const t of all) {
+      for (const r of [8, 10, 5]) {
+        const guess = Math.round(t / (1 + r / 100));
+        for (let k = -3; k <= 3 && !best; k++) {
+          const n = guess + k;
+          if (has.has(n) && has.has(t - n) && Math.abs(n * r / 100 - (t - n)) <= 5) best = { net: n, vat: t - n, total: t, rate: String(r) };
+        }
+        if (best) break;
+      }
+      if (best) break;
+    }
+    if (best && (!ok || best.total === total)) return { ...best, checked: true };
+  }
+  if (ok && rate) return { net, vat, total, rate, checked: true };
+  // Hoá đơn có cả hàng 8% lẫn 10%: tách ngược từ tổng thuế
+  if (ok && /8\s*%/.test(f) && /10\s*%/.test(f) && vat > net * 0.08 && vat < net * 0.1) {
+    const vat8 = Math.round((net * 0.1 - vat) / 0.02 * 0.08);
+    return { net, vat, total, rate: 'MIXED', vat8, vat10: vat - vat8, checked: false, mixed: true };
+  }
+  if (ok) return { net, vat, total, rate: null, checked: false };
+  if (net && total && net === total && /khong chiu thue|kct|thue suat[^\n]{0,30}\b0\s*%/.test(f)) return { net, vat: 0, total, rate: '0', checked: true };
+  return { net: net || null, vat: null, total: total || null, rate: null, checked: false };
+};
+
+const PDF_COMPANY = /(?:tong cong ty|cong ty|chi nhanh|doanh nghiep|ho kinh doanh|hop tac xa|xi nghiep|cua hang|nha may|trung tam|vien )/;
+
+const pdfCleanName = (s) => String(s || '').replace(/\((?:sau day|goi)[^)]*\)?/i, '').replace(/\(\s*sau\s+đây.*$/i, '')
+  .replace(/\s*\([^)]*(?:bên|gọi)[^)]*\)?.*$/i, '')
+  .replace(/^[\s:.\-–_|]+|[\s:.,;\-–_|]+$/g, '').replace(/\s+/g, ' ').trim();
+
+// Đọc tên, MST, tài khoản của một bên trong đoạn chữ của bên đó
+const pdfParty = (seg) => {
+  const lines = seg.split('\n').map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const folded = lines.map(pdfFold);
+  let taxCode = '';
+  for (const m of seg.matchAll(/(?<!\d)(\d{10})(-\d{3})?(?!\d)/g)) {
+    if (isTaxCode(m[1]) && m[1] !== OWN_TAX_CODE && !IGNORED_TAX_CODES.includes(m[1])) {
+      // số điện thoại 10 số cũng có thể trùng quy tắc: ưu tiên số đứng sau chữ "Mã số thuế"
+      const labelled = /(?:ma so thue|mst|tax code)[^\d]{0,40}$/.test(pdfFold(seg.slice(Math.max(0, m.index - 60), m.index)));
+      if (labelled) { taxCode = m[1] + (m[2] || ''); break; }
+      if (!taxCode && !/(?:dien thoai|tel|fax|phone|tai khoan)[^\d]{0,20}$/.test(pdfFold(seg.slice(Math.max(0, m.index - 40), m.index)))) taxCode = m[1] + (m[2] || '');
+    }
+  }
+  let name = '';
+  for (let i = 0; i < lines.length && !name; i++) {
+    const m = PDF_COMPANY.exec(folded[i]);
+    if (!m || /^(?:dia chi|so tai khoan|ngan hang)/.test(folded[i])) continue;
+    const before = folded[i].slice(0, m.index).trim();
+    if (before && !/[:.)]$/.test(before)) continue;
+    let raw = lines[i].slice(m.index).split(/\s{3,}|\s(?=M[ãa] s[ốo] thu[ếe]|MST\b)/)[0];
+    const next = lines[i + 1];
+    const upper = (x) => x === x.toLocaleUpperCase('vi');
+    if (next && !/[:\d]/.test(next) && upper(raw) && upper(next) && next.length < 80 && !/\(/.test(raw)) raw += ' ' + next;
+    if (pdfFold(raw).includes('cao son')) continue;
+    name = pdfCleanName(raw);
+  }
+  const banks = [];
+  lines.forEach((l, i) => {
+    const inBank = /tai khoan|stk|bank account/.test(folded[i]) || (/ngan hang/.test(folded[i]) && /\d{6}/.test(l.replace(/ /g, '')));
+    if (!inBank) return;
+    const start = Math.max(0, folded[i].search(/tai khoan|stk/));
+    const m = /\d(?:[ .]?\d){5,18}/.exec(l.slice(start));
+    if (!m) return;
+    const account = m[0].replace(/\D/g, '');
+    if (account === taxCode.slice(0, 10) || account === OWN_TAX_CODE) return;
+    let bank = l.slice(start + m.index + m[0].length).split(/M[ãa] s[ốo] thu[ếe]/)[0];
+    const nf = folded[i + 1] || '';
+    if (!/[a-z]{3}/.test(pdfFold(bank)) && /ngan hang|^tai /.test(nf)) bank = lines[i + 1].split(/M[ãa] s[ốo] thu[ếe]/)[0];
+    else if (/(?:cn|chi nhanh|-|–)\s*$/.test(pdfFold(bank)) && nf && !nf.includes(':')) bank += ' ' + lines[i + 1];
+    bank = pdfCleanName(bank).replace(/^(?:tại|mở tại)\s+/i, '');
+    for (let k = 0; k < 2; k++) bank = bank.replace(/^ng[âa]n h[àa]ng\s*:?\s*/i, '');
+    if (!banks.some(b => b.account === account)) banks.push({ account, bank });
+  });
+  let address = '';
+  const ai = folded.findIndex(x => /^dia chi/.test(x));
+  if (ai >= 0) {
+    address = lines[ai].replace(/^[^:]{0,25}:/, '').replace(/^Địa chỉ\s*/i, '').split(/\s*Điện thoại/i)[0];
+    if (lines[ai + 1] && !/:|tai khoan|dien thoai|ma so|\d{8}/.test(folded[ai + 1])) address += ' ' + lines[ai + 1];
+    address = pdfCleanName(address);
+  }
+  const phoneLine = folded.findIndex(x => /dien thoai/.test(x));
+  const pm = phoneLine >= 0 ? /0\d(?:[ .]?\d){7,9}/.exec(lines[phoneLine].slice(folded[phoneLine].search(/dien thoai/))) : null;
+  return { name, taxCode, banks, address, phone: pm ? pm[0] : '' };
+};
+
+const pdfContractRefs = (text) => {
+  const f = pdfFold(text);
+  const out = [];
+  for (const m of f.matchAll(/(\d[\d.]{0,7})\s*\/\s*(?:20\d\d\s*\/\s*)?hd\s*-\s*tcs/g)) {
+    const no = m[1].replace(/\.+$/, '');
+    const d = /^[^\n]{0,20}\s*ngay\s*(\d{1,2})[/.-](\d{1,2})[/.-](20\d\d)/.exec(f.slice(m.index + m[0].length, m.index + m[0].length + 60));
+    if (!out.some(x => x.no === no)) out.push({ no, date: d ? pdfDate(d[1], d[2], d[3]) : '' });
+  }
+  if (out.length === 0) {
+    for (const m of f.matchAll(/(?:hop dong|\bhd)\s*(?:kinh te\s*)?so\s*:?\s*(\d{1,6})(?!\d)/g)) if (!out.some(x => x.no === m[1])) out.push({ no: m[1], date: '' });
+  }
+  return out;
+};
+
+const pdfKind = (text) => {
+  const f = pdfFold(text);
+  if (/hoa don/.test(f) && /ky hieu|serial/.test(f) && /\b[1-7]\s?[ck]\s?\d{2}\s?[tdlmnbghx][a-z0-9]{2}\b/.test(f)) return 'invoice';
+  if (/hop dong/.test(f.slice(0, 1500)) && /ben (?:mua|ban|a|b)\b/.test(f)) return 'contract';
+  return 'unknown';
+};
+
+const parseInvoiceText = (raw) => {
+  // Bỏ dòng cuối trang của hãng phần mềm hoá đơn
+  const text = raw.split('\n').filter(l => !/don vi cung cap (?:hoa don|giai phap|dich vu)|phat hanh boi|cung cap boi|phan mem|tra cuu/.test(pdfFold(l))).join('\n');
+  const f = pdfFold(text);
+  const serial = (/\b([1-7]\s?[ck]\s?\d{2}\s?[tdlmnbghx][a-z0-9]{2})\b/.exec(f) || [])[1] || '';
+  const noRe = /(?:^|[^a-z])so\s*(?:\((?:no|number)\.?\))?\s*[.:]\s*(\d{1,8})(?![\d/]|\s*\/)/g;
+  const nos = Array.from(f.matchAll(noRe)).map(m => m[1]);
+  const invoiceNum = nos.find(n => n.length === 8) || nos[0] || '';
+  // Hoá đơn luôn in bên bán ở trên, bên mua ở dưới
+  const buyerAt = f.search(/ho (?:va )?ten nguoi mua|ho ten khach hang|nguoi mua hang|ten nguoi mua|don vi mua|ten don vi|\(buyer\)/);
+  const tableAt = f.slice(Math.max(0, buyerAt)).search(/\bstt\b|ten hang hoa/);
+  const cut = buyerAt < 0 ? f.length : buyerAt;
+  const end = tableAt < 0 ? f.length : Math.max(0, buyerAt) + tableAt;
+  // Có mẫu in tiêu đề (tên bên bán) bên dưới phần người mua: khi đó chỉ dựa vào thứ tự mã số thuế
+  const sellerSeg = text.slice(0, cut), buyerSeg = text.slice(cut, end);
+  const ownSeller = sellerSeg.replace(/ /g, '').includes(OWN_TAX_CODE), ownBuyer = buyerSeg.replace(/ /g, '').includes(OWN_TAX_CODE);
+  let direction = '';
+  if (ownBuyer && !ownSeller) direction = 'buy';
+  else if (ownSeller && !ownBuyer) direction = 'sell';
+  else if (/cao son/.test(pdfFold(buyerSeg)) && !/cong ty[^\n]*cao son/.test(pdfFold(sellerSeg))) direction = 'buy';
+  else if (/cong ty[^\n]*cao son/.test(pdfFold(sellerSeg)) && !/cao son/.test(pdfFold(buyerSeg))) direction = 'sell';
+  const party = pdfParty(direction === 'sell' ? buyerSeg : sellerSeg);
+  return {
+    kind: 'invoice', direction, party, invoiceNum, serial: serial.replace(/\s/g, '').toUpperCase(),
+    date: pdfLongDate(f), money: pdfMoney(text, f), refs: pdfContractRefs(text)
+  };
+};
+
+const parseContractText = (text) => {
+  const f = pdfFold(text);
+  const headEnd = (() => { const i = f.search(/can cu|hom nay|ben mua|ben ban/); return i > 100 ? i : 1500; })();
+  const head = f.slice(0, headEnd);
+  const noM = /so\s*[:.]?\s*(\d[\d.]{0,7})\s*\/\s*(?:20\d\d\s*\/)?\s*h/.exec(head) || /(\d{1,6})\s*\/\s*(?:20\d\d\s*\/)?\s*hd\s*-?\s*tcs/.exec(head);
+  const code = noM ? noM[1].replace(/\.+$/, '') : '';
+  let signedAt = pdfLongDate(f.slice(0, 4000));
+  if (!signedAt) { const m = /hom nay[^\n]{0,40}ngay\s*(\d{1,2})[/.-](\d{1,2})[/.-](20\d\d)/.exec(f); if (m) signedAt = pdfDate(m[1], m[2], m[3]); }
+
+  // Hai bên ký hợp đồng
+  const heads = Array.from(f.matchAll(/(?:^|\n)[^a-z\n]{0,6}(?:dai dien\s+)?(ben (?:mua|ban|a|b))\b([^\n]{0,120})/g))
+    .map(m => ({ at: m.index, role: m[1], line: m[0] })).filter(h => /cong ty|doanh nghiep|ho kinh doanh|hop tac xa|chi nhanh|xi nghiep|cua hang|ben ban|ben mua|[:(]/.test(h.line)).slice(0, 2);
+  let direction = '', party = { name: '', taxCode: '', banks: [], address: '', phone: '' };
+  if (heads.length === 2) {
+    const stop = f.slice(heads[1].at + 10).search(/hai ben (?:thong nhat|thoa thuan|cung|dong y)|(?:sau khi|cung nhau)|\n[^a-z\n]{0,4}d[il1]eu\s*[1l]\b/);
+    const segs = [text.slice(heads[0].at, heads[1].at), text.slice(heads[1].at, stop < 0 ? heads[1].at + 1500 : heads[1].at + 10 + stop)];
+    const isOwn = (s) => s.replace(/[ .]/g, '').includes(OWN_TAX_CODE) || /cao son/.test(pdfFold(s).split('\n').filter(Boolean).slice(0, 2).join(' '));
+    const own = isOwn(segs[0]) ? 0 : isOwn(segs[1]) ? 1 : -1;
+    if (own >= 0) {
+      const line = heads[own].line + ' ' + (/ben (?:mua|ban)/.exec(pdfFold(segs[own])) || [''])[0];
+      if (/ben mua/.test(line)) direction = 'buy';
+      else if (/ben ban/.test(line)) direction = 'sell';
+      else if (/ben mua/.test(pdfFold(segs[1 - own]))) direction = 'sell';
+      else if (/ben ban/.test(pdfFold(segs[1 - own]))) direction = 'buy';
+      party = pdfParty(segs[1 - own]);
+    }
+  }
+
+  // Hạn giao hàng = ngày hết hạn hợp đồng
+  let expiresAt = '', expiresHow = '';
+  const inTime = f.matchAll(/(?:thoi (?:gian|han)|tien do)\s*(?:va dia diem\s*)?(?:giao(?: nhan)?(?: hang)?|thuc hien|cung cap|hoan thanh)/g);
+  for (const m of inTime) {
+    const seg = f.slice(m.index, m.index + 420);
+    const d = /(?:den|truoc|cham nhat|het)\s+(?:het\s+)?(?:la\s+)?(?:ngay\s*)?(\d{1,2})\s*[/.-]\s*(\d{1,2})\s*[/.-]\s*(20\d\d)/.exec(seg)
+      || /(?:den|truoc|cham nhat|het)\s+(?:het\s+)?(?:la\s+)?ngay\s*(\d{1,2})\s*thang\s*(\d{1,2})\s*nam\s*(20\d\d)/.exec(seg);
+    if (d && pdfDate(d[1], d[2], d[3])) { expiresAt = pdfDate(d[1], d[2], d[3]); expiresHow = 'date'; break; }
+    const n = /(?:trong vong|trong|la)\s*(\d{1,3})\s*(?:\([^)]*\)\s*)?ngay\s*,?\s*(?:ke\s*)?tu\s*(?:khi\s*)?ngay\s*(?:ky|hop dong|hai ben ky)/.exec(seg);
+    if (n && signedAt && !expiresAt) {
+      const t = new Date(signedAt + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() + Number(n[1]));
+      expiresAt = t.toISOString().slice(0, 10); expiresHow = 'days';
+    }
+  }
+  if (signedAt && expiresAt && expiresAt < signedAt) { expiresAt = ''; expiresHow = ''; }
+  return { kind: 'contract', direction, party, code, signedAt, expiresAt, expiresHow, money: pdfMoney(text, f) };
+};
+
+const parsePdfText = (raw) => {
+  const text = pdfUnglue(raw);
+  const kind = pdfKind(text);
+  if (kind === 'invoice') return parseInvoiceText(text);
+  if (kind === 'contract') return parseContractText(text);
+  return { kind: 'unknown' };
+};
+
+// Xếp chữ của trang PDF thành từng dòng như nhìn thấy trên giấy
+const pdfItemsToText = (items) => {
+  const its = items.filter(i => i.str && i.str.trim()).map(i => ({ s: i.str, x: i.transform[4], y: i.transform[5], w: i.width, h: Math.abs(i.transform[3]) || i.height || 10 }));
+  its.sort((a, b) => b.y - a.y || a.x - b.x);
+  const rows = [];
+  its.forEach(i => {
+    const r = rows.find(q => Math.abs(q.y - i.y) < Math.min(q.h, i.h) * 0.4);
+    if (r) r.list.push(i); else rows.push({ y: i.y, h: i.h, list: [i] });
+  });
+  return rows.map(r => {
+    r.list.sort((a, b) => a.x - b.x);
+    let out = '', end = null;
+    r.list.forEach(i => {
+      const gap = end === null ? 0 : i.x - end;
+      out += (gap > i.h * 1.5 ? '    ' : gap > i.h * 0.12 ? ' ' : '') + i.s;
+      end = i.x + i.w;
+    });
+    return out;
+  }).join('\n').normalize('NFC');
+};
+
+let pdfLibPromise = null;
+const loadPdfLib = () => {
+  if (!pdfLibPromise) {
+    const url = PDF_LIB + 'pdf.min.mjs';
+    pdfLibPromise = import(/* @vite-ignore */ url).then(lib => { lib.GlobalWorkerOptions.workerSrc = PDF_LIB + 'pdf.worker.min.mjs'; return lib; });
+    pdfLibPromise.catch(() => { pdfLibPromise = null; });
+  }
+  return pdfLibPromise;
+};
+
+const loadOcrLib = () => new Promise((resolve, reject) => {
+  const w = window as any;
+  if (w.Tesseract) { resolve(w.Tesseract); return; }
+  const s = document.createElement('script');
+  s.src = OCR_LIB + 'tesseract.min.js';
+  s.crossOrigin = 'anonymous';
+  s.onload = () => resolve(w.Tesseract);
+  s.onerror = () => { s.remove(); reject(new Error('NETWORK')); };
+  document.head.appendChild(s);
+});
+
+const contractIsComplete = (r) => r.kind === 'contract' && r.code && r.signedAt && r.expiresAt && r.party.name && r.party.taxCode && r.money.checked;
+
+// Đọc file PDF. onStep(chữ báo tiến độ); isCancelled() để dừng giữa chừng.
+const readPdfDocument = async (file, onStep = (_s) => {}, isCancelled = () => false) => {
+  onStep('Đang mở file...');
+  let lib;
+  try { lib = await loadPdfLib(); } catch (e) { throw new Error('Không tải được bộ đọc PDF. Kiểm tra mạng rồi thử lại, hoặc nhập tay.'); }
+  let doc;
+  try { doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise; }
+  catch (e) { throw new Error(e?.name === 'PasswordException' ? 'File PDF có mật khẩu nên không đọc được.' : 'File PDF bị lỗi, không mở được.'); }
+  let worker = null;
+  try {
+    let text = '';
+    const pages = Math.min(doc.numPages, 30);
+    for (let n = 1; n <= pages; n++) text += pdfItemsToText((await (await doc.getPage(n)).getTextContent()).items) + '\n';
+    let result = parsePdfText(text);
+    if (result.kind !== 'unknown') return { ...result, scanned: false, pages: doc.numPages };
+
+    // File scan (hoặc chữ dùng phông cũ không đọc được): nhận dạng chữ từ hình
+    onStep('File scan, đang tải bộ nhận dạng chữ...');
+    try {
+      const T = await loadOcrLib() as any;
+      worker = await T.createWorker('vie', 1, { workerPath: OCR_LIB + 'worker.min.js', corePath: OCR_CORE, langPath: OCR_LANG });
+      await worker.setParameters({ tessedit_pageseg_mode: '6', user_defined_dpi: '200' });
+    } catch (e) { throw new Error('Không tải được bộ nhận dạng chữ. Kiểm tra mạng rồi thử lại, hoặc nhập tay.'); }
+    const max = Math.min(doc.numPages, PDF_MAX_OCR_PAGES);
+    text = '';
+    for (let n = 1; n <= max; n++) {
+      if (isCancelled()) throw new Error('CANCELLED');
+      onStep(`File scan, đang đọc trang ${n}/${max}...`);
+      const page = await doc.getPage(n);
+      const viewport = page.getViewport({ scale: 200 / 72 });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(viewport.width); canvas.height = Math.round(viewport.height);
+      await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+      text += (await worker.recognize(canvas)).data.text.normalize('NFC') + '\n';
+      canvas.width = 0; canvas.height = 0;
+      result = parsePdfText(text);
+      if (contractIsComplete(result) || (result.kind === 'invoice' && result.money.checked && result.party.taxCode)) break;
+    }
+    return { ...result, scanned: true, pages: doc.numPages };
+  } finally {
+    if (worker) worker.terminate().catch(() => {});
+    doc.destroy();
+  }
 };
 
 // ====== CÀI WEB NHƯ ỨNG DỤNG TRÊN ĐIỆN THOẠI ======
@@ -1547,7 +1929,7 @@ export default function App() {
   // Cảnh báo khi đóng tab lúc còn thay đổi chưa gửi
   useEffect(() => {
     const onBeforeUnload = (e) => {
-      if (pushTimerRef.current || pushingRef.current) {
+      if (pushTimerRef.current || pushingRef.current || fileUploadsRef.current.length > 0) {
         e.preventDefault();
         e.returnValue = '';
       }
@@ -1598,12 +1980,19 @@ export default function App() {
   const [supplierModal, setSupplierModal] = useState({ open: false, data: null });
   const [appendixModal, setAppendixModal] = useState({ open: false, data: null });
   const [importModal, setImportModal] = useState({ open: false, data: null });
+  const [pdfPicker, setPdfPicker] = useState({ open: false, file: null, step: '', error: '', result: null, contractId: '' });
+  const pdfJobRef = useRef(0); // đổi số là lượt đọc PDF cũ tự bỏ
+  const [fileUploads, setFileUploads] = useState([]); // file chờ đưa lên Drive (chỉ nằm trong máy, không lưu trên web)
+  const fileUploadsRef = useRef([]);
+  fileUploadsRef.current = fileUploads;
   const [settlementModal, setSettlementModal] = useState({ open: false, data: null });
   const [settlementPrintModal, setSettlementPrintModal] = useState({
     open: false,
     contract: null,
-    docType: 'SETTLEMENT_CERT', // SETTLEMENT_CERT | CONTRACT_SUMMARY | PAYMENT_REQUEST
+    docType: 'SETTLEMENT_CERT', // SETTLEMENT_CERT | LIQUIDATION_CERT | CONTRACT_SUMMARY | PAYMENT_REQUEST
     includeAppendix: false,
+    adjustDate: '', // ngày làm việc với bên B (Xác nhận hàng thanh lý)
+    vat10Items: '',
     signerManager: 'Nguyễn Ánh Dương',
     signerCreator: '',
     progressComment: 'Nhà cung cấp giao hàng đảm bảo đúng tiến độ theo yêu cầu của Công ty.',
@@ -1686,7 +2075,7 @@ export default function App() {
   const reconcileOwner = (currentUser?.role === 'ADMIN' && reconcile.ownerId) || currentUser?.id;
   const reconcileRows = useMemo(() => {
     if (!reconcile.data || !reconcile.from || !reconcile.to) return [];
-    return reconcileReport({ items: reconcile.data.items, contracts, ownerId: reconcileOwner, from: reconcile.from, to: reconcile.to });
+    return reconcileReport({ items: reconcile.data.items, contracts, ownerId: reconcileOwner, from: reconcile.from, to: reconcile.to, others: reconcile.data.others });
   }, [reconcile.data, reconcile.from, reconcile.to, reconcileOwner, contracts]);
   const handleReconcileFile = async (e) => {
     const file = e.target.files?.[0];
@@ -1694,7 +2083,10 @@ export default function App() {
     if (!file) return;
     setReconcile(prev => ({ ...prev, busy: true, error: '' }));
     try {
-      const data = parseReport13(await readXlsxRows(file));
+      const data: any = parseReport13(await readXlsxRows(file));
+      try {
+        data.others = await rpcCall('sv_contracts_exist', { p_token: tokenRef.current, p_items: data.items.map(x => ({ key: x.key, year: String(x.signedAt || '').slice(0, 4) })) });
+      } catch (e) { data.others = []; }
       await pullNow(false).catch(() => showToast('Chưa tải được dữ liệu mới nhất, đang so với dữ liệu có sẵn trên máy.', 'info'));
       const y = todayStr.slice(0, 4);
       setReconcile(prev => ({
@@ -1877,6 +2269,8 @@ export default function App() {
   };
 
   const closeAllOverlays = () => {
+    pdfJobRef.current++;
+    setPdfPicker(prev => (prev.open ? { open: false, file: null, step: '', error: '', result: null, contractId: '' } : prev));
     setNotifOpen(false);
     setConfirmDialog(null);
     setOrderModal(prev => (prev.open ? { open: false, data: null, errors: {} } : prev));
@@ -2103,6 +2497,7 @@ export default function App() {
     setLoginError('');
     try {
       const res = await rpcCall('sv_login', { p_username: uName, p_password: loginForm.password });
+      if (res.error) throw new Error(res.error);
       clearAllData();
       setSession({ token: res.token, user: res.user });
       setLoginForm({ username: '', password: '' });
@@ -2115,6 +2510,8 @@ export default function App() {
   };
 
   const handleLogout = async () => {
+    pdfJobRef.current++;
+    setFileUploads([]);
     const token = session?.token;
     try { await flushPush(); } catch (e) {}
     cloudReadyRef.current = false;
@@ -2722,7 +3119,8 @@ export default function App() {
       const matchesSearch = !q || 
         c.code.toLowerCase().includes(q) || 
         c.name.toLowerCase().includes(q) || 
-        c.partner.toLowerCase().includes(q);
+        c.partner.toLowerCase().includes(q) ||
+        (c.isSale && q === 'bán ra');
       return matchesStatus && matchesSearch;
     });
 
@@ -2915,8 +3313,58 @@ export default function App() {
     }
   };
 
+  // Máy nhân viên chỉ có dữ liệu của mình, nên số trùng với người khác phải hỏi máy chủ.
+  // Mất mạng thì bỏ qua: máy chủ vẫn chặn trùng khi ghi.
+  const askServerDup = async (kind, id, data) => {
+    try {
+      const list = await rpcCall('sv_check_keys', { p_token: tokenRef.current, p_kind: kind, p_id: id || '', p_data: data });
+      return Array.isArray(list) ? list : [];
+    } catch (e) { return []; }
+  };
+  // Đưa báo trùng của máy chủ về đúng ô trên form đơn hàng
+  const orderDupErrors = (data, list) => {
+    const errors: any = {};
+    const rounds = getNormalizedOrderRounds(data);
+    list.forEach(m => {
+      if (m.keyType === 'CV') errors.cvNumber = m.message;
+      else if (m.keyType === 'QD') errors.decisionNumber = m.message;
+      else rounds.forEach((r, i) => {
+        if (m.keyType === 'TM' && normalizeDocNo(r.invitationNumber) === normalizeDocNo(m.raw)) errors[`round_${i}_invitationNumber`] = m.message;
+        if (m.keyType === 'QDLC' && normalizeDocNo(r.supplierDecisionNumber) === normalizeDocNo(m.raw)) errors[`round_${i}_supplierDecisionNumber`] = m.message;
+        if (m.keyType === 'HDO') (r.contracts || []).forEach((rc, j) => {
+          if (normalizeContractNo(rc.contractNumber) === normalizeContractNo(m.raw)) errors[`round_${i}_contract_${j}_contractNumber`] = m.message;
+        });
+      });
+    });
+    return errors;
+  };
+  // Báo trùng ngay khi đang gõ (ngừng gõ 0,6 giây thì hỏi máy chủ)
+  const orderDupKey = orderModal.open && orderModal.data ? stableStringify([orderModal.data.id, orderModal.data.cvNumber, orderModal.data.cvDate, orderModal.data.orderDate,
+    orderModal.data.decisionNumber, orderModal.data.decisionDate, getNormalizedOrderRounds(orderModal.data)]) : '';
+  useEffect(() => {
+    if (!orderDupKey) return;
+    let alive = true;
+    const data = orderModal.data;
+    const timer = setTimeout(async () => {
+      const errors = orderDupErrors(data, await askServerDup('order', data.id, data));
+      if (alive && Object.keys(errors).length > 0) setOrderModal(prev => (prev.open ? { ...prev, errors: { ...errors, ...prev.errors } } : prev));
+    }, 600);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [orderDupKey]);
+  const contractDupKey = contractModal.open && (contractModal.data?.code || '').trim() ? stableStringify([contractModal.data.id, contractModal.data.code, contractModal.data.signedAt, contractModal.data.orderId]) : '';
+  useEffect(() => {
+    if (!contractDupKey) return;
+    let alive = true;
+    const { id, code, signedAt, orderId, partner } = contractModal.data;
+    const timer = setTimeout(async () => {
+      const list = await askServerDup('contract', id, { code, signedAt, orderId, partner });
+      if (alive && list.length > 0) setContractModal(prev => (prev.open && !prev.codeError ? { ...prev, codeError: list[0].message } : prev));
+    }, 600);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [contractDupKey]);
+
   // --- CRUD HANDLERS: CONTRACT ---
-  const handleSaveContract = async (formData) => {
+  const handleSaveContract = async (formData, extra = {}) => {
     if (savingRef.current) return;
     savingRef.current = true;
     try {
@@ -2945,6 +3393,14 @@ export default function App() {
           }
         }
       }
+      if (codeKey) {
+        const [dup] = await askServerDup('contract', formData.id, { code: formData.code, signedAt: formData.signedAt, orderId: formData.orderId, partner: formData.partner });
+        if (dup) {
+          setContractModal(prev => ({ ...prev, codeError: dup.message }));
+          showToast(`${dup.message} Không thể lưu trùng.`, 'error');
+          return;
+        }
+      }
       // Form này không sửa đợt nhập, phụ lục, quyết toán: bỏ ra để không ghi đè bản cũ lên phần người khác vừa nhập
       const cur = formData.id ? latest.contracts.find(c => c.id === formData.id) : null;
       const { imports: _i, appendices: _a, settlement: _s, ...formOnly } = formData;
@@ -2956,13 +3412,14 @@ export default function App() {
       }
       // Lấy dữ liệu mới nhất làm nền rồi mới thêm/sửa, tránh ghi đè mất hợp đồng người khác vừa tạo
       if (latest.freshContracts) setContracts(latest.contracts);
-      saveContractCore(payload);
+      saveContractCore(payload, extra);
     } finally {
       savingRef.current = false;
     }
   };
 
-  const saveContractCore = (formData) => {
+  const saveContractCore = (formData, extra = {}) => {
+    const contractId = formData.id || 'hd-' + Date.now();
     const assignedUser = users.find(u => u.id === formData.assignedTo);
     const vb = getVatBreakdown(formData);
     const normalizedCode = formatContractCode(formData.code);
@@ -2982,7 +3439,7 @@ export default function App() {
     } else {
       const newContract = {
         ...contractPayload,
-        id: 'hd-' + Date.now(),
+        id: contractId,
         createdBy: currentUser.id,
         orderId: formData.orderId || '',
         orderNumber: formData.orderNumber || '',
@@ -2994,29 +3451,297 @@ export default function App() {
       showToast('Thêm hợp đồng mới thành công!');
     }
 
-    // Tự động lưu đối tác mới vào Danh sách NCC nếu chưa có
-    const cleanPartner = (formData.partner || '').trim();
-    if (cleanPartner) {
-      const exists = suppliers.some(s => (s.name || '').trim().toLowerCase() === cleanPartner.toLowerCase());
-      if (!exists) {
-        setSuppliers(prev => [
-          {
-            id: 'ncc-' + Date.now(),
-            name: cleanPartner,
-            taxCode: '',
-            phone: '',
-            bankAccount: '',
-            bankName: '',
-            address: '',
-            note: ''
-          },
-          ...prev
-        ]);
-      }
-    }
+    // Tự động lưu đối tác mới vào Danh sách NCC nếu chưa có (kèm MST, tài khoản đọc từ PDF nếu được chọn)
+    savePartnerInfo(formData.partner, extra.partnerInfo, formData.isSale);
+    if (extra.file) uploadLinkedFile({ file: extra.file, contractId, code: normalizedCode, partner: formData.partner, signedAt: formData.signedAt });
 
     setPartnerDropdownOpen(false);
     setContractModal({ open: false, data: null });
+  };
+
+  // --- THÊM HỢP ĐỒNG / ĐỢT NHẬP TỪ FILE PDF, FILE GỐC CẤT TRÊN GOOGLE DRIVE ---
+  const invoiceKey = (v) => String(v || '').trim().toLowerCase().replace(/^0+(?=\d)/, '');
+  const sameInvoice = (a, b) => {
+    if (!invoiceKey(a.invoiceNum) || invoiceKey(a.invoiceNum) !== invoiceKey(b.invoiceNum)) return false;
+    // Cùng số nhưng khác ký hiệu là hai hoá đơn khác nhau (mỗi năm một ký hiệu)
+    return !(a.invoiceSerial && b.invoiceSerial && a.invoiceSerial !== b.invoiceSerial);
+  };
+
+  const findSupplierOf = (party) => {
+    const tax = (party?.taxCode || '').replace(/\D/g, '');
+    const key = reconText(party?.name);
+    return (tax && suppliers.find(x => (x.taxCode || '').replace(/\D/g, '') === tax))
+      || (key && suppliers.find(x => reconText(x.name) === key)) || null;
+  };
+
+  // Thông tin đối tác đọc được mà danh sách NCC chưa có
+  const partnerInfoFrom = (party) => {
+    if (!party || !(party.taxCode || party.banks.length)) return null;
+    const sup = findSupplierOf(party);
+    const saved = (sup?.bankAccount || '').replace(/\D/g, '');
+    const bankDiffers = !!saved && party.banks.length > 0 && !party.banks.some(b => b.account === saved);
+    const adds = !sup || !sup.taxCode || (!saved && party.banks.length > 0) || !sup.address || (!sup.phone && party.phone);
+    if (!adds && !bankDiffers) return null;
+    return { ...party, on: true, bankIdx: party.banks.length > 1 ? -1 : 0, isNew: !sup, needBank: !saved && party.banks.length > 0, adds, bankDiffers, savedAccount: sup?.bankAccount || '' };
+  };
+
+  // Thêm đối tác mới, hoặc điền các ô còn trống của đối tác đã có. Không bao giờ ghi đè thông tin cũ.
+  const savePartnerInfo = (partnerName, info, isSale) => {
+    const name = (partnerName || '').trim();
+    if (!name) return;
+    const use = info && info.on ? info : null;
+    const bank = use && use.needBank ? use.banks[use.bankIdx] : null;
+    const read = {
+      taxCode: use?.taxCode || '', phone: use?.phone || '', address: use?.address || '',
+      bankAccount: bank?.account || '', bankName: bank?.bank || ''
+    };
+    const now = Date.now();
+    setSuppliers(prev => {
+      const cur = prev.find(x => (x.name || '').trim().toLowerCase() === name.toLowerCase());
+      if (!cur) return [{ id: 'ncc-' + now, name, note: isSale ? 'Người mua hàng (hợp đồng bán ra)' : '', ...read }, ...prev];
+      if (!use) return prev;
+      const oldTax = (cur.taxCode || '').replace(/\D/g, '');
+      if (oldTax && read.taxCode && oldTax !== read.taxCode.replace(/\D/g, '')) return prev; // khác mã số thuế: là công ty khác
+      const fill = {};
+      ['taxCode', 'phone', 'address'].forEach(k => { if (!cur[k] && read[k]) fill[k] = read[k]; });
+      if (!cur.bankAccount && read.bankAccount) { fill.bankAccount = read.bankAccount; if (read.bankName) fill.bankName = read.bankName; }
+      if (Object.keys(fill).length === 0) return prev;
+      return prev.map(x => (x.id === cur.id ? { ...x, ...fill } : x));
+    });
+  };
+
+  // Đưa file gốc lên Drive sau khi đã lưu. Web chỉ giữ đường link; lỗi thì giữ file trong máy để thử lại.
+  const uploadLinkedFile = async (job) => {
+    const key = job.key || `up-${Date.now()}-${Math.round(Math.random() * 1e6)}`;
+    const item = { ...job, key, status: 'uploading', error: '' };
+    setFileUploads(prev => [...prev.filter(x => x.key !== key), item]);
+    try {
+      const url = appConfig.driveScriptUrl;
+      if (!url) throw new Error('Chưa kết nối Google Drive.');
+      const payload = await fileToUploadPayload(job.file);
+      const no = safeFileName(formatContractCode(job.code));
+      const ext = (/\.[a-z0-9]{1,5}$/i.exec(payload.name) || ['.pdf'])[0];
+      const res = await callDriveScript(url, {
+        action: 'upload', area: 'contract', token: tokenRef.current,
+        folder: `${String(job.signedAt || getToday()).slice(0, 4)}/${no}_${safeFileName(job.partner).slice(0, 50).trim()}`,
+        fileName: job.importId ? `${no}_HoaDon_${safeFileName(job.invoiceNum)}${ext}` : `${no}_HopDong${ext}`,
+        mimeType: payload.mimeType, data: payload.data
+      });
+      const link = { fileName: res.name || payload.name, driveUrl: res.url };
+      setContracts(prev => prev.map(c => {
+        if (c.id !== job.contractId) return c;
+        if (!job.importId) return { ...c, ...link };
+        return { ...c, imports: (c.imports || []).map(i => (i.id === job.importId ? { ...i, ...link } : i)) };
+      }));
+      setFileUploads(prev => prev.filter(x => x.key !== key));
+      if (res.private === true) showToast('Đã lưu file gốc lên Google Drive.');
+      else showToast('File đã lên Drive nhưng Apps Script còn là bản cũ: ai có link vẫn xem được. Báo Admin cập nhật.', 'info');
+    } catch (e) {
+      setFileUploads(prev => prev.map(x => (x.key === key ? { ...x, status: 'error', error: errText(e) } : x)));
+    }
+  };
+
+  const vnd0 = (n) => `${formatNumberPlain(n)} đ`;
+  const moneyFields = (money, field) => {
+    const out: any = {};
+    if (!money || !money.net) return out;
+    out[field] = String(money.net);
+    if (money.rate) out.vatRate = money.rate;
+    if (money.vat !== null) out.vatAmount = String(money.vat);
+    if (money.rate === 'MIXED') { out.vat8Amount = String(money.vat8); out.vat10Amount = String(money.vat10); }
+    return out;
+  };
+
+  // Ghép kết quả đọc hợp đồng vào form. Ô nào không đọc được thì để trống, không đoán.
+  const applyContractRead = (data, r) => {
+    const missing = [], warnings = [];
+    const sup = findSupplierOf(r.party);
+    const next = { ...data, isSale: r.direction ? r.direction === 'sell' : !!data.isSale };
+    if (r.code) {
+      if (data.code && reconContractKey(data.code) !== reconContractKey(r.code)) warnings.push(`Số hợp đồng trong file là ${r.code}, khác số đang có trên form. Web giữ số trên form, anh/chị kiểm tra lại.`);
+      else if (!data.code) next.code = r.code;
+    } else if (!data.code) missing.push('số hợp đồng');
+    if (r.party.name) next.partner = sup ? sup.name : r.party.name; else if (!data.partner) missing.push('đối tác');
+    next.signedAt = r.signedAt || (data.orderId ? data.signedAt : ''); if (!next.signedAt) missing.push('ngày ký');
+    next.expiresAt = r.expiresAt || (data.orderId ? data.expiresAt : ''); if (!r.expiresAt) missing.push('hạn giao hàng');
+    if (r.money.net) Object.assign(next, moneyFields(r.money, 'totalValue')); else missing.push('giá trị');
+    if (!data.name) missing.push('tên hợp đồng (tự gõ)');
+    if (r.expiresHow === 'days') warnings.push('Ngày hết hạn tính từ ngày ký cộng số ngày ghi trong hợp đồng.');
+    if (r.money.net && !r.money.checked) warnings.push('Tiền hàng, thuế và tổng chưa tự kiểm tra được. Xem lại số tiền.');
+    if (!r.direction) warnings.push('Không rõ Cao Sơn là bên mua hay bên bán. Kiểm tra ô "Loại hợp đồng".');
+    return { data: next, partnerInfo: partnerInfoFrom(r.party), read: { ok: !!r.money.checked, scanned: r.scanned, missing, warnings, money: r.money } };
+  };
+
+  const applyInvoiceRead = (contract, data, r) => {
+    const missing = [], warnings = [];
+    const next = { ...data, invoiceSerial: r.serial || '' };
+    if (r.invoiceNum) next.invoiceNum = r.invoiceNum; else missing.push('số hoá đơn');
+    next.date = r.date || ''; if (!r.date) missing.push('ngày');
+    if (r.money.net) Object.assign(next, moneyFields(r.money, 'value')); else missing.push('tiền hàng');
+    const dup = r.invoiceNum && (contract.imports || []).find(i => sameInvoice(i, next));
+    if (dup) warnings.push(`Hoá đơn này đã nhập ở đợt ngày ${formatDate(dup.date)}, không cần nhập lại.`);
+    const key = reconContractKey(contract.code);
+    if (r.refs.length > 0 && !r.refs.some(x => reconContractKey(x.no) === key)) warnings.push(`Hoá đơn ghi hợp đồng số ${r.refs.map(x => x.no).join(', ')}, không phải hợp đồng đang mở.`);
+    if (r.refs.length > 1) warnings.push(`Hoá đơn nhắc tới ${r.refs.length} hợp đồng (${r.refs.map(x => x.no).join(', ')}). Kiểm tra tiền của từng hợp đồng.`);
+    const sup = findSupplierOf(r.party);
+    const samePartner = reconText(r.party.name) === reconText(contract.partner) || (sup && reconText(sup.name) === reconText(contract.partner));
+    if (r.party.name && !samePartner) warnings.push(`Hoá đơn của "${r.party.name}", khác đối tác của hợp đồng này.`);
+    if (r.direction === 'sell' && !contract.isSale) warnings.push('Đây là hoá đơn Cao Sơn bán ra, nhưng hợp đồng đang ghi là mua vào. Bấm "Sửa HĐ" để đổi loại hợp đồng.');
+    if (r.direction === 'buy' && contract.isSale) warnings.push('Đây là hoá đơn mua vào, nhưng hợp đồng đang ghi là bán ra.');
+    if (!r.direction) warnings.push('Không rõ Cao Sơn là bên mua hay bên bán trên hoá đơn này.');
+    if (r.money.net && r.money.mixed) warnings.push('Hoá đơn có cả thuế 8% và 10%. Web tách tiền thuế theo cách tính ngược, xem lại hai ô thuế.');
+    else if (r.money.net && !r.money.checked) warnings.push('Tiền hàng, thuế và tổng chưa tự kiểm tra được. Xem lại số tiền.');
+    return { data: next, partnerInfo: samePartner ? partnerInfoFrom(r.party) : null, read: { ok: !!r.money.checked, scanned: r.scanned, missing, warnings, money: r.money } };
+  };
+
+  const fileTooBig = (file) => {
+    if (file.size <= 30 * 1024 * 1024) return false;
+    showToast(`File "${file.name}" lớn hơn 30 MB. Hãy scan đen trắng 150–200 dpi để file nhẹ hơn.`, 'error');
+    return true;
+  };
+
+  // Chọn file ngay trong form hợp đồng / đợt nhập
+  const handlePickFormFile = async (kind, file) => {
+    if (!file || fileTooBig(file)) return;
+    const setModal = kind === 'contract' ? setContractModal : setImportModal;
+    const modal = kind === 'contract' ? contractModal : importModal;
+    const job = ++pdfJobRef.current;
+    const alive = (fn) => { if (pdfJobRef.current === job) setModal(prev => (prev.open ? fn(prev) : prev)); };
+    const canRead = !modal.data?.id && (/\.pdf$/i.test(file.name) || file.type === 'application/pdf');
+    setModal(prev => ({ ...prev, file, reading: canRead ? 'Đang mở file...' : '', read: null, readError: '', partnerInfo: null }));
+    if (!canRead) return;
+    try {
+      const r = await readPdfDocument(file, step => alive(prev => ({ ...prev, reading: step })), () => pdfJobRef.current !== job);
+      if (r.kind !== kind) {
+        const got = r.kind === 'invoice' ? 'File này là hoá đơn, không phải hợp đồng.' : r.kind === 'contract' ? 'File này là hợp đồng, không phải hoá đơn.' : `Không nhận ra đây là ${kind === 'contract' ? 'hợp đồng' : 'hoá đơn'}.`;
+        alive(prev => ({ ...prev, reading: '', readError: `${got} Anh/chị vẫn có thể nhập tay, file vẫn được đính kèm.` }));
+        return;
+      }
+      alive(prev => ({ ...prev, reading: '', codeError: '', ...(kind === 'contract' ? applyContractRead(prev.data, r) : applyInvoiceRead(activeContract, prev.data, r)) }));
+    } catch (e) {
+      alive(prev => ({ ...prev, reading: '', readError: e?.message || 'Không đọc được file.' }));
+    }
+  };
+
+  const blankContractForm = () => ({
+    code: '', name: '', partner: '', signedAt: getToday(), expiresAt: getToday(), totalValue: '', vatRate: '8', vatAmount: '', vat8Amount: '', vat10Amount: '',
+    assignedTo: currentUser?.id || '', manager: currentUser?.fullName || '', note: '', fileName: '', driveUrl: ''
+  });
+  const blankImportForm = () => ({
+    date: getToday(), invoiceNum: '', value: '', vatRate: '8', vatAmount: '', vat8Amount: '', vat10Amount: '', fileName: '', driveUrl: '', note: ''
+  });
+  const closePdfPicker = () => { pdfJobRef.current++; setPdfPicker({ open: false, file: null, step: '', error: '', result: null, contractId: '' }); };
+
+  const openImportFromPdf = (contract, r, file) => {
+    closePdfPicker();
+    setActiveContractId(contract.id);
+    setView('detail');
+    setImportModal({ open: true, file, ...applyInvoiceRead(contract, blankImportForm(), r) });
+  };
+
+  // Hợp đồng ghi trên hoá đơn: đúng số, và đúng năm ký nếu hoá đơn có ghi ngày
+  const contractsOfInvoice = (r) => visibleContracts.filter(c => canEditContract(c) && r.refs.some(x =>
+    reconContractKey(x.no) === reconContractKey(c.code) && (!x.date || !c.signedAt || docYear(c.signedAt) === docYear(x.date))));
+
+  // Nút "Từ PDF": tự nhận ra hợp đồng hay hoá đơn rồi mở đúng form
+  const handlePickPdf = async (file) => {
+    if (!file || fileTooBig(file)) return;
+    const job = ++pdfJobRef.current;
+    const alive = () => pdfJobRef.current === job;
+    setPdfPicker({ open: true, file, step: 'Đang mở file...', error: '', result: null, contractId: '' });
+    try {
+      const r = await readPdfDocument(file, step => { if (alive()) setPdfPicker(prev => ({ ...prev, step })); }, () => !alive());
+      if (!alive()) return;
+      if (r.kind === 'contract') {
+        const exists = r.code && contracts.find(c => reconContractKey(c.code) === reconContractKey(r.code) && (!r.signedAt || docYear(c.signedAt) === docYear(r.signedAt)));
+        if (exists) { setPdfPicker(prev => ({ ...prev, step: '', result: r, exists })); return; }
+        closePdfPicker();
+        setContractModal({ open: true, file, ...applyContractRead(blankContractForm(), r) });
+        return;
+      }
+      if (r.kind === 'invoice') {
+        const found = contractsOfInvoice(r);
+        if (found.length === 1 && r.refs.length === 1) { openImportFromPdf(found[0], r, file); return; }
+      }
+      setPdfPicker(prev => ({ ...prev, step: '', result: r, contractId: '' }));
+    } catch (e) {
+      if (alive()) setPdfPicker(prev => ({ ...prev, step: '', error: e?.message || 'Không đọc được file.' }));
+    }
+  };
+
+  const renderReadResult = (m) => (
+    <>
+      {m.reading && <p className="flex items-center gap-2 text-blue-700 font-semibold"><RefreshCw size={13} className="animate-spin shrink-0" />{m.reading}</p>}
+      {m.readError && <p className="text-red-600 font-semibold">{m.readError}</p>}
+      {m.read && (
+        <div className="space-y-1">
+          {m.read.ok && <p className="text-emerald-700 font-semibold">Đã điền từ file. Số tiền khớp: {vnd0(m.read.money.net)} + thuế {vnd0(m.read.money.vat)} = {vnd0(m.read.money.total)}</p>}
+          {m.read.missing.length > 0 && <p className="text-red-600 font-semibold">Chưa có trong file, cần nhập: {m.read.missing.join(', ')}.</p>}
+          {m.read.warnings.map((w, i) => <p key={i} className="text-amber-700 font-semibold">{w}</p>)}
+          {m.read.scanned && <p className="text-slate-600">File scan nên có thể đọc nhầm chữ, số. So lại với bản giấy trước khi lưu.</p>}
+        </div>
+      )}
+    </>
+  );
+
+  const renderPdfBox = (kind, m) => {
+    const editing = !!m.data?.id;
+    return (
+      <div className="p-3 rounded-xl bg-slate-50 border border-slate-300 space-y-2">
+        <label className="block text-slate-700 font-semibold">
+          {kind === 'contract' ? 'File hợp đồng' : 'File hoá đơn'}{editing ? (m.data.driveUrl ? ' (chọn để thay file trên Drive)' : '') : ' (chọn PDF để tự điền)'}
+        </label>
+        <input
+          type="file"
+          accept={kind === 'contract' ? '.pdf,.doc,.docx' : '.pdf,image/*'}
+          disabled={!!m.reading}
+          onChange={e => { const f = e.target.files?.[0]; if (f) handlePickFormFile(kind, f); }}
+          className="w-full text-[11px] text-slate-600 file:mr-2 file:py-1.5 file:px-2.5 file:rounded-lg file:border-0 file:bg-slate-200 file:text-slate-800 hover:file:bg-slate-300"
+        />
+        {m.file && <p className="text-slate-600"><span className="break-all">{m.file.name}</span>: lưu lên Google Drive khi bấm Lưu, web chỉ giữ link.</p>}
+        {renderReadResult(m)}
+      </div>
+    );
+  };
+
+  const renderPartnerInfo = (m, setModal) => {
+    const p = m.partnerInfo;
+    if (!p) return null;
+    const set = (patch) => setModal(prev => ({ ...prev, partnerInfo: { ...prev.partnerInfo, ...patch } }));
+    return (
+      <div className="p-3 rounded-xl bg-slate-50 border border-slate-300 space-y-2">
+        {p.adds && (
+          <>
+            <label className="flex items-start gap-2 text-slate-800 font-semibold cursor-pointer">
+              <input type="checkbox" checked={p.on} onChange={e => set({ on: e.target.checked })} className="mt-0.5" />
+              <span>{p.isNew ? 'Lưu thông tin đối tác mới vào Danh sách NCC' : 'Điền thêm các ô còn trống của đối tác trong Danh sách NCC'}</span>
+            </label>
+            <div className="text-slate-700 space-y-0.5 pl-6">
+              {p.taxCode && <p>Mã số thuế: <strong>{p.taxCode}</strong></p>}
+              {p.phone && <p>Điện thoại: {p.phone}</p>}
+              {p.address && <p>Địa chỉ: {p.address}</p>}
+              {p.needBank && p.banks.length === 1 && <p>Tài khoản: <strong>{p.banks[0].account}</strong> {p.banks[0].bank}</p>}
+            </div>
+            {p.needBank && p.banks.length > 1 && (
+              <div className="pl-6 space-y-1">
+                <p className="text-slate-800 font-semibold">Có {p.banks.length} số tài khoản, chọn số dùng để thanh toán:</p>
+                {[...p.banks, null].map((b, i) => (
+                  <label key={i} className="flex items-start gap-2 cursor-pointer text-slate-700">
+                    <input type="radio" name="pdf-bank" checked={b ? p.bankIdx === i : p.bankIdx < 0} onChange={() => set({ bankIdx: b ? i : -1 })} className="mt-0.5" />
+                    <span>{b ? <><strong>{b.account}</strong> {b.bank}</> : 'Chưa lưu số tài khoản'}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+        {p.bankDiffers && (
+          <p className="text-red-600 font-semibold">
+            Số tài khoản trong file ({p.banks.map(b => b.account).join(', ')}) khác số đang lưu ({p.savedAccount}). Web giữ số cũ. Gọi hỏi lại đối tác trước khi đổi.
+          </p>
+        )}
+      </div>
+    );
   };
 
   // --- CRUD HANDLERS: SUPPLIERS (DANH SÁCH NCC) ---
@@ -3175,7 +3900,7 @@ export default function App() {
   };
 
   // --- CRUD HANDLERS: IMPORTS (CHỐNG TRÙNG SỐ HÓA ĐƠN & CHẶN VƯỢT GIÁ TRỊ HĐ) ---
-  const handleSaveImport = async (importData) => {
+  const handleSaveImport = async (importData, extra = {}) => {
     const cleanInvoice = (importData.invoiceNum || '').trim();
     if (!cleanInvoice) {
       showToast('Vui lòng nhập số hóa đơn!', 'error');
@@ -3184,14 +3909,17 @@ export default function App() {
     if (savingRef.current) return;
     savingRef.current = true;
     // Lấy dữ liệu mới nhất trước khi kiểm tra, phòng khi người khác vừa nhập vào cùng hợp đồng
-    let latestContracts;
-    try { latestContracts = (await fetchLatestForDupCheck()).contracts; } finally { savingRef.current = false; }
+    try { await saveImportChecked(importData, extra, cleanInvoice); } finally { savingRef.current = false; }
+  };
+
+  const saveImportChecked = async (importData, extra, cleanInvoice) => {
+    const latestContracts = (await fetchLatestForDupCheck()).contracts;
     const targetContract = latestContracts.find(c => c.id === activeContractId);
     if (!targetContract) return;
 
     // 1. Kiểm tra trùng số hóa đơn trong cùng hợp đồng hoặc cùng nhà cung cấp
     const dupInSameContract = (targetContract.imports || []).find(
-      imp => imp.id !== importData.id && (imp.invoiceNum || '').trim().toLowerCase() === cleanInvoice.toLowerCase()
+      imp => imp.id !== importData.id && sameInvoice(imp, importData)
     );
     if (dupInSameContract) {
       showToast(`Số hóa đơn "${cleanInvoice}" đã tồn tại ở đợt nhập ngày ${formatDate(dupInSameContract.date)} của hợp đồng này!`, 'error');
@@ -3203,13 +3931,24 @@ export default function App() {
     );
     for (const otherC of samePartnerContracts) {
       const dupOther = (otherC.imports || []).find(
-        imp => (imp.invoiceNum || '').trim().toLowerCase() === cleanInvoice.toLowerCase()
+        imp => sameInvoice(imp, importData)
       );
       if (dupOther) {
         showToast(`Cảnh báo: Số hóa đơn "${cleanInvoice}" của đối tác này đã được nhập ở HĐ ${formatContractCode(otherC.code)}!`, 'error');
         return;
       }
     }
+
+    // Hợp đồng của người khác không có trên máy này: hỏi máy chủ. Mất mạng thì bỏ qua như trước
+    try {
+      const used = await rpcCall('sv_invoice_used', {
+        p_token: tokenRef.current, p_contract_id: targetContract.id, p_partner: targetContract.partner || '', p_num: cleanInvoice, p_serial: importData.invoiceSerial || ''
+      });
+      if (used?.code) {
+        showToast(`Cảnh báo: Số hóa đơn "${cleanInvoice}" của đối tác này đã được nhập ở HĐ ${formatContractCode(used.code)}!`, 'error');
+        return;
+      }
+    } catch (e) { /* bỏ qua */ }
 
     // 2. Chặn nhập vượt giá trị hợp đồng cộng phụ lục (chưa VAT)
     const otherImports = (targetContract.imports || []).filter(imp => imp.id !== importData.id);
@@ -3220,6 +3959,7 @@ export default function App() {
     }
 
     const commitImport = () => {
+      const importId = importData.id || 'imp-' + Date.now();
       const vb = getVatBreakdown(importData);
       const impPayload = {
         ...importData,
@@ -3234,11 +3974,16 @@ export default function App() {
         const existingImports = c.imports || [];
         const updatedImports = impPayload.id
           ? existingImports.map(imp => imp.id === impPayload.id ? impPayload : imp)
-          : [...existingImports, { ...impPayload, id: 'imp-' + Date.now() }];
+          : [...existingImports, { ...impPayload, id: importId }];
         return { ...c, imports: updatedImports };
       }));
       setImportModal({ open: false, data: null });
       showToast(importData.id ? 'Đã cập nhật đợt nhập!' : 'Đã thêm đợt nhập vật tư!');
+      if (extra.partnerInfo) savePartnerInfo(targetContract.partner, extra.partnerInfo, targetContract.isSale);
+      if (extra.file) uploadLinkedFile({
+        file: extra.file, contractId: targetContract.id, importId, code: targetContract.code,
+        partner: targetContract.partner, signedAt: targetContract.signedAt, invoiceNum: cleanInvoice
+      });
     };
 
     commitImport();
@@ -3302,6 +4047,8 @@ export default function App() {
       contract,
       docType: defaultDocType || (isSettlementReady ? 'SETTLEMENT_CERT' : 'CONTRACT_SUMMARY'),
       includeAppendix: hasAppendices,
+      adjustDate: '',
+      vat10Items: '',
       signerManager: 'Nguyễn Ánh Dương',
       signerCreator: currentUser?.fullName || '',
       progressComment: 'Nhà cung cấp giao hàng đảm bảo đúng tiến độ theo yêu cầu của Công ty.',
@@ -3761,7 +4508,8 @@ export default function App() {
     savingRef.current = true;
     try {
       const latest = await fetchLatestForDupCheck();
-      const backendErrors = validateOrderData(formData, latest.orders, latest.contracts);
+      let backendErrors = validateOrderData(formData, latest.orders, latest.contracts);
+      if (Object.keys(backendErrors).length === 0) backendErrors = orderDupErrors(formData, await askServerDup('order', formData.id, formData));
       if (Object.keys(backendErrors).length > 0) {
         setOrderModal(prev => ({ ...prev, errors: backendErrors }));
         const firstMsg = Object.values(backendErrors)[0];
@@ -4182,7 +4930,7 @@ export default function App() {
       <style>{`
         @page {
           size: ${settlementPrintModal.docType === 'PAYMENT_REQUEST' ? 'A5 landscape' : 'A4 portrait'};
-          margin: ${settlementPrintModal.docType === 'PAYMENT_REQUEST' ? '8mm 10mm 8mm 12mm' : '18mm 12mm 18mm 15mm'};
+          margin: ${settlementPrintModal.docType === 'PAYMENT_REQUEST' ? '8mm 10mm 8mm 12mm' : settlementPrintModal.docType === 'LIQUIDATION_CERT' ? '20mm 20mm 20mm 30mm' : '18mm 12mm 18mm 15mm'};
         }
         @media print {
           body * {
@@ -4518,7 +5266,7 @@ export default function App() {
                         >
                           <div className="font-semibold text-slate-800">{n.title}</div>
                           <div className="text-[11px] text-slate-600 mt-0.5">{n.body}</div>
-                          <div className="text-[10px] text-slate-400 mt-1">{n.createdAt}</div>
+                          <div className="text-[10px] text-slate-500 mt-1">{n.createdAt}{n.senderName ? ` • Người gửi: ${n.senderName}` : ''}</div>
                         </div>
                       ))
                     )}
@@ -4580,6 +5328,15 @@ export default function App() {
                   <span>Thêm NCC</span>
                 </button>
               ) : (
+                <div className="flex items-center gap-2">
+                <button
+                  onClick={() => { pdfJobRef.current++; setPdfPicker({ open: true, file: null, step: '', error: '', result: null, contractId: '' }); }}
+                  className="flex items-center gap-1.5 bg-blue-700 hover:bg-blue-600 text-white text-xs font-semibold px-3 py-2 rounded-xl shadow-sm transition-all active:scale-95"
+                  title="Thêm hợp đồng hoặc đợt nhập từ file PDF"
+                >
+                  <Upload size={15} />
+                  <span className="whitespace-nowrap">Từ PDF</span>
+                </button>
                 <button
                   onClick={() => {
                     setPartnerDropdownOpen(false);
@@ -4607,8 +5364,9 @@ export default function App() {
                   className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold px-3 py-2 rounded-xl shadow-sm transition-all active:scale-95"
                 >
                   <Plus size={15} />
-                  <span>Thêm hợp đồng</span>
+                  <span className="whitespace-nowrap">Thêm<span className="hidden sm:inline"> hợp đồng</span></span>
                 </button>
+                </div>
               )
             ) : null}
           </div>
@@ -4945,6 +5703,7 @@ export default function App() {
                                 <td className="px-3 py-2.5 text-slate-500 truncate">{rowNumber}</td>
                                 <td className="px-3 py-2.5 font-mono font-semibold text-blue-700 truncate" title={displayCode}>
                                   <div>{displayCode}</div>
+                                  {contract.isSale && <span className="inline-block mt-0.5 mr-1 px-1.5 py-0.2 rounded bg-orange-50 text-orange-700 border border-orange-200 text-[9px] font-sans font-bold">Bán ra</span>}
                                   {effMeta.appendicesCount > 0 && (
                                     <span className="inline-block mt-0.5 px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[9px] font-sans font-bold">
                                       +{effMeta.appendicesCount} Phụ lục
@@ -5236,13 +5995,14 @@ export default function App() {
                           <span>{status.icon}</span>
                           <span>{status.label}</span>
                         </span>
+                        {activeContract.isSale && <span className="px-2.5 py-0.5 rounded-lg text-xs font-bold bg-orange-50 text-orange-700 border border-orange-200">Bán ra</span>}
                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200">
                           <Calendar size={12} className="text-slate-500" />
                           <span>Ngày HĐ: <strong>{formatDate(activeContract.signedAt)}</strong></span>
                         </span>
                       </div>
                       <h2 className="text-lg font-bold text-slate-900 mt-2">{activeContract.name}</h2>
-                      <p className="text-xs text-slate-500 mt-1">Đối tác cung cấp: <strong className="text-slate-800">{activeContract.partner}</strong></p>
+                      <p className="text-xs text-slate-500 mt-1">{activeContract.isSale ? 'Người mua' : 'Đối tác cung cấp'}: <strong className="text-slate-800">{activeContract.partner}</strong></p>
                     </div>
                   </div>
 
@@ -6297,7 +7057,7 @@ export default function App() {
                               <div className="px-4 pb-4 text-xs text-slate-700 space-y-1.5">
                                 {r.status === 'missing' && <p>Không tìm thấy số hợp đồng này trên web. Kiểm tra số hợp đồng gõ trên web, hoặc thêm hợp đồng và các đợt nhập.</p>}
                                 {r.status === 'webOnly' && <p>Web có đợt nhập trong kỳ nhưng file của phần mềm không có hợp đồng này.</p>}
-                                {r.status === 'other' && <p>Số hợp đồng này có trên web nhưng không do {isAdmin ? 'người đang chọn' : 'bạn'} tạo hay phụ trách{canSeeOthers ? ` (đang là ${ownerName(r.contract)})` : ''}, nên web chưa so.</p>}
+                                {r.status === 'other' && <p>Số hợp đồng này có trên web nhưng không do {isAdmin ? 'người đang chọn' : 'bạn'} tạo hay phụ trách{canSeeOthers && r.contract ? ` (đang là ${ownerName(r.contract)})` : ''}, nên web chưa so.</p>}
                                 {r.sameNo && <p className="font-semibold text-amber-700">Web có HĐ cùng số nhưng ký ngày {formatDate(r.sameNo.signedAt)}, còn phần mềm ghi {formatDate(r.fileSigned)}. Nếu là cùng một hợp đồng thì sửa lại ngày ký trên web.</p>}
                                 {r.inPeriod && (
                                   <div className="rounded-xl border border-slate-200 divide-y divide-slate-100">
@@ -7111,6 +7871,15 @@ export default function App() {
                     </button>
                     <button
                       type="button"
+                      onClick={() => setSettlementPrintModal({ ...settlementPrintModal, docType: 'LIQUIDATION_CERT' })}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold ${
+                        settlementPrintModal.docType === 'LIQUIDATION_CERT' ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600'
+                      }`}
+                    >
+                      Xác nhận hàng thanh lý
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setSettlementPrintModal({ ...settlementPrintModal, docType: 'CONTRACT_SUMMARY' })}
                       className={`px-3 py-1 rounded-lg text-xs font-bold ${
                         settlementPrintModal.docType === 'CONTRACT_SUMMARY' ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600'
@@ -7208,6 +7977,60 @@ export default function App() {
                       className="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5 text-slate-800"
                     />
                   </div>
+                </div>
+              )}
+
+              {settlementPrintModal.docType === 'LIQUIDATION_CERT' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 pt-1 text-xs">
+                  <label className="block">
+                    <span className="block text-[11px] font-bold text-slate-600 mb-0.5">Ngày làm việc với bên B</span>
+                    <input
+                      type="date"
+                      value={settlementPrintModal.adjustDate}
+                      onChange={(e) => setSettlementPrintModal({ ...settlementPrintModal, adjustDate: e.target.value })}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5 text-slate-800"
+                    />
+                  </label>
+                  {execVat10 > 0 && (
+                  <label className="block">
+                    <span className="block text-[11px] font-bold text-slate-600 mb-0.5">Mục hàng chịu thuế 10%</span>
+                    <input
+                      type="text"
+                      placeholder="VD: 8; 24"
+                      value={settlementPrintModal.vat10Items}
+                      onChange={(e) => setSettlementPrintModal({ ...settlementPrintModal, vat10Items: e.target.value })}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5 text-slate-800"
+                    />
+                  </label>
+                  )}
+                  <label className="block">
+                    <span className="block text-[11px] font-bold text-slate-600 mb-0.5">Tiến độ giao</span>
+                    <input
+                      type="text"
+                      value={settlementPrintModal.progressComment}
+                      onChange={(e) => setSettlementPrintModal({ ...settlementPrintModal, progressComment: e.target.value })}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5 text-slate-800"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="block text-[11px] font-bold text-slate-600 mb-0.5">Ký Phòng Vật Tư</span>
+                    <input
+                      type="text"
+                      value={settlementPrintModal.signerManager}
+                      onChange={(e) => setSettlementPrintModal({ ...settlementPrintModal, signerManager: e.target.value })}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5 text-slate-800"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="block text-[11px] font-bold text-slate-600 mb-0.5">Người Lập</span>
+                    <input
+                      type="text"
+                      value={settlementPrintModal.signerCreator}
+                      onChange={(e) => setSettlementPrintModal({ ...settlementPrintModal, signerCreator: e.target.value })}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5 text-slate-800"
+                    />
+                  </label>
+                  {importsList.length === 0 && <p className="sm:col-span-2 lg:col-span-5 text-red-600 font-semibold">Hợp đồng chưa có đợt nhập nào nên giá trị thực hiện đang bằng 0.</p>}
                 </div>
               )}
 
@@ -7356,6 +8179,8 @@ export default function App() {
                 className={
                   settlementPrintModal.docType === 'PAYMENT_REQUEST'
                     ? 'w-full max-w-[210mm] min-h-[148mm] bg-white shadow-2xl pt-[8mm] pb-[8mm] pl-[12mm] pr-[10mm] text-black text-[11.5pt]'
+                    : settlementPrintModal.docType === 'LIQUIDATION_CERT'
+                    ? 'w-full max-w-[210mm] min-h-[297mm] bg-white shadow-2xl p-[20mm] pl-[30mm] text-black text-[13pt]'
                     : 'w-full max-w-[210mm] min-h-[297mm] bg-white shadow-2xl pt-[18mm] pb-[18mm] pl-[15mm] pr-[12mm] text-black text-[14pt]'
                 }
               >
@@ -7501,6 +8326,70 @@ export default function App() {
                       </div>
                     </div>
                   </div>
+                ) : settlementPrintModal.docType === 'LIQUIDATION_CERT' ? (
+                  <div style={{ lineHeight: 1.5 }}>
+                    <div className="text-center font-bold text-[14pt]">XÁC NHẬN</div>
+                    <div className="text-center">Thực hiện hợp đồng số {displayCode} ngày {longDateText(c.signedAt)}</div>
+                    <div className="text-center">{c.partner}</div>
+
+                    <div className="mt-5 text-justify">
+                      <p className="italic" style={{ textIndent: '1.27cm' }}>Căn cứ Hợp đồng số {displayCode} ngày {longDateText(c.signedAt)} hai bên đã ký.</p>
+                      <p className="italic" style={{ textIndent: '1.27cm' }}>Căn cứ các Thông báo giao hàng và biên bản kiểm nhập từng đợt giao hàng.</p>
+                      <p style={{ textIndent: '1.27cm' }}>Phòng Vật tư xác nhận:</p>
+                      <p style={{ textIndent: '1.27cm' }}>1. Về thực hiện tiến độ giao hàng:</p>
+                      <p style={{ textIndent: '1.27cm' }}>- Thời gian giao hàng theo hợp đồng{effMeta.effectiveExpiresAt !== c.expiresAt ? ' (và phụ lục)' : ''} đến hết ngày {formatDate(effMeta.effectiveExpiresAt)}.</p>
+                      <p style={{ textIndent: '1.27cm' }}>- Thời gian giao hàng đợt cuối: ngày {longDateText(lastImportDate)}.</p>
+                      <p style={{ textIndent: '1.27cm' }}>
+                        - Ngày {slashDateText(settlementPrintModal.adjustDate)} Công ty làm việc với bên B v/v điều chỉnh giảm số lượng và giá trị hợp đồng, hai bên đã thống nhất với giá trị hợp đồng sau điều chỉnh: {formatNumberPlain(execGrandTotal)} đồng (đã bao gồm VAT)
+                      </p>
+                      <p style={{ textIndent: '1.27cm' }}>- Tiến độ giao: <em>{settlementPrintModal.progressComment}</em></p>
+                      <p style={{ textIndent: '1.27cm' }}>2. Về giá trị thực hiện:</p>
+                      <div className="flex justify-between items-baseline gap-3" style={{ paddingLeft: '1.27cm' }}>
+                        <span>- Giá trị ký hợp đồng (Đã bao gồm VAT):</span>
+                        <span className="tabular-nums whitespace-nowrap">{formatNumberPlain(cVat.grandTotal)} (đồng)</span>
+                      </div>
+                      <div className="flex justify-between items-baseline gap-3" style={{ paddingLeft: '1.27cm' }}>
+                        <span>- Giá trị Thực hiện hợp đồng (Đã bao gồm VAT):</span>
+                        <span className="tabular-nums whitespace-nowrap">{formatNumberPlain(execGrandTotal)} (đồng)</span>
+                      </div>
+                      <p style={{ paddingLeft: '1.27cm' }}>Trong đó:</p>
+                      <div className="flex justify-between items-baseline gap-3" style={{ paddingLeft: '1.7cm' }}>
+                        <span>+ Giá trị hàng hóa:</span>
+                        <span className="tabular-nums whitespace-nowrap">{formatNumberPlain(execBase)} (đồng)</span>
+                      </div>
+                      {execVat8 > 0 && (
+                      <div className="flex justify-between items-baseline gap-3" style={{ paddingLeft: '1.7cm' }}>
+                        <span>+ Giá trị thuế VAT 8%:</span>
+                        <span className="tabular-nums whitespace-nowrap">{formatNumberPlain(execVat8)} (đồng)</span>
+                      </div>
+                      )}
+                      {execVat10 > 0 && (
+                      <div className="flex justify-between items-baseline gap-3" style={{ paddingLeft: '1.7cm' }}>
+                        <span>+ Giá trị thuế VAT 10%{settlementPrintModal.vat10Items.trim() ? ` (Mục ${settlementPrintModal.vat10Items.trim()})` : ''}:</span>
+                        <span className="tabular-nums whitespace-nowrap">{formatNumberPlain(execVat10)} (đồng)</span>
+                      </div>
+                      )}
+                      {execVatTotal - execVat8 - execVat10 > 0 && (
+                      <div className="flex justify-between items-baseline gap-3" style={{ paddingLeft: '1.7cm' }}>
+                        <span>+ Giá trị thuế VAT{execVat8 + execVat10 > 0 ? ' khác' : ''}:</span>
+                        <span className="tabular-nums whitespace-nowrap">{formatNumberPlain(execVatTotal - execVat8 - execVat10)} (đồng)</span>
+                      </div>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-2 text-center mt-8 break-inside-avoid">
+                      <div>
+                        <div className="font-bold">Phòng Vật Tư</div>
+                        <div className="h-24"></div>
+                        <div className="italic">{settlementPrintModal.signerManager}</div>
+                      </div>
+                      <div>
+                        <div className="font-bold">Người Lập</div>
+                        <div className="h-24"></div>
+                        <div className="italic">{settlementPrintModal.signerCreator}</div>
+                      </div>
+                    </div>
+                  </div>
                 ) : settlementPrintModal.docType === 'PAYMENT_REQUEST' ? (
                   <div className="text-[11.5pt] leading-[1.25]">
                     {/* Quốc hiệu / Đơn vị & Mẫu số 05 - TT (Khổ A5 in ngang) */}
@@ -7607,7 +8496,7 @@ export default function App() {
                     <div className="space-y-1.5 mt-4">
                       <div><strong>Số hợp đồng:</strong> {displayCode} (Ngày ký: {formatDate(c.signedAt)} — Hết hạn: {formatDate(c.expiresAt)})</div>
                       <div><strong>Nội dung hợp đồng:</strong> {c.name}</div>
-                      <div><strong>Nhà cung cấp:</strong> {c.partner}</div>
+                      <div><strong>{c.isSale ? 'Người mua' : 'Nhà cung cấp'}:</strong> {c.partner}</div>
                       <div><strong>Giá trị ký HĐ (có VAT):</strong> {formatNumberPlain(cVat.grandTotal)} đồng (Tiền hàng: {formatNumberPlain(cVat.base)} + VAT: {formatNumberPlain(cVat.totalVat)})</div>
                       <div><strong>Giá trị đã thực hiện (có VAT):</strong> {formatNumberPlain(execGrandTotal)} đồng</div>
                     </div>
@@ -8045,6 +8934,136 @@ export default function App() {
         </div>
       )}
 
+      {/* FILE CHỜ ĐƯA LÊN GOOGLE DRIVE */}
+      {currentUser && fileUploads.length > 0 && (
+        <div className="fixed bottom-4 left-4 z-40 w-72 max-w-[calc(100vw-2rem)] bg-white border border-slate-300 rounded-xl shadow-lg p-3 space-y-2 text-xs print:hidden">
+          {fileUploads.map(u => (
+            <div key={u.key} className="space-y-1">
+              <p className="font-semibold text-slate-800 break-all">{u.file.name}</p>
+              {u.status === 'uploading' ? (
+                <p className="flex items-center gap-2 text-blue-700"><RefreshCw size={12} className="animate-spin shrink-0" />Đang lưu lên Google Drive, đừng đóng web.</p>
+              ) : (
+                <>
+                  <p className="text-red-600">Chưa lên được Drive: {u.error} Dữ liệu trên web đã lưu.</p>
+                  <div className="flex gap-2">
+                    <button onClick={() => uploadLinkedFile(u)} className="px-3 py-1.5 rounded-lg bg-blue-600 text-white font-semibold">Thử lại</button>
+                    <button onClick={() => setFileUploads(prev => prev.filter(x => x.key !== u.key))} className="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 font-semibold">Bỏ file này</button>
+                  </div>
+                </>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* THÊM TỪ FILE PDF: TỰ NHẬN HỢP ĐỒNG HAY HOÁ ĐƠN */}
+      {pdfPicker.open && (() => {
+        const r = pdfPicker.result;
+        const own = r?.kind === 'invoice' ? visibleContracts.filter(canEditContract) : [];
+        const exact = r?.kind === 'invoice' ? contractsOfInvoice(r) : [];
+        const sup = r?.kind === 'invoice' ? findSupplierOf(r.party) : null;
+        const names = r?.kind === 'invoice' ? [reconText(r.party.name), reconText(sup?.name)].filter(Boolean) : [];
+        const samePartner = own.filter(c => !exact.includes(c) && names.includes(reconText(c.partner)))
+          .sort((a, b) => String(b.signedAt || '').localeCompare(String(a.signedAt || '')));
+        const options = [...exact, ...samePartner];
+        const exists = r?.kind === 'contract' ? pdfPicker.exists : null;
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl">
+              <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+                <h3 className="text-sm font-bold text-slate-800">Thêm từ file PDF</h3>
+                <button onClick={closePdfPicker} className="text-slate-400 hover:text-slate-700"><X size={18} /></button>
+              </div>
+              <div className="p-5 space-y-3 text-xs max-h-[80vh] overflow-y-auto">
+                <p className="text-slate-700">Chọn hợp đồng hoặc hoá đơn. Web đọc rồi điền sẵn, anh/chị xem lại mới lưu.</p>
+                <input
+                  type="file"
+                  accept=".pdf"
+                  disabled={!!pdfPicker.step}
+                  onChange={e => { const f = e.target.files?.[0]; if (f) handlePickPdf(f); }}
+                  className="w-full text-xs text-slate-600 file:mr-2 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-blue-600 file:text-white file:font-semibold"
+                />
+                {pdfPicker.step && <p className="flex items-center gap-2 text-blue-700 font-semibold"><RefreshCw size={13} className="animate-spin shrink-0" />{pdfPicker.step}</p>}
+                {pdfPicker.error && <p className="text-red-600 font-semibold">{pdfPicker.error}</p>}
+
+                {exists && (
+                  <div className="space-y-2">
+                    <p className="text-slate-800 font-semibold">Hợp đồng {formatContractCode(exists.code)} đã có trên web{exists.partner ? ` (${exists.partner})` : ''}.</p>
+                    <div className="flex flex-wrap gap-2">
+                      {visibleContracts.some(c => c.id === exists.id) && (
+                        <button onClick={() => { closePdfPicker(); setActiveContractId(exists.id); setView('detail'); }} className="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 font-semibold">Mở hợp đồng</button>
+                      )}
+                      {canEditContract(exists) && (
+                        <button
+                          onClick={() => {
+                            const file = pdfPicker.file;
+                            closePdfPicker(); setActiveContractId(exists.id); setView('detail');
+                            uploadLinkedFile({ file, contractId: exists.id, code: exists.code, partner: exists.partner, signedAt: exists.signedAt });
+                          }}
+                          className="px-3 py-2 rounded-xl bg-blue-600 text-white font-semibold"
+                        >
+                          {exists.driveUrl ? 'Thay file trên Drive bằng file này' : 'Lưu file này vào hợp đồng đó'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {r?.kind === 'invoice' && (
+                  <div className="space-y-2">
+                    <p className="text-slate-800">
+                      Hoá đơn <strong>{r.invoiceNum || '(chưa đọc được số)'}</strong>{r.date ? ` ngày ${formatDate(r.date)}` : ''}, {r.party.name || 'chưa đọc được đối tác'}{r.money.net ? `, tiền hàng ${vnd0(r.money.net)}` : ''}.
+                    </p>
+                    {exact.length === 0 && (
+                      <p className="text-amber-700 font-semibold">
+                        {r.refs.length > 0 ? `Hợp đồng số ${r.refs.map(x => x.no).join(', ')} ghi trên hoá đơn chưa có trong danh sách của anh/chị.` : 'Hoá đơn không ghi số hợp đồng.'}
+                      </p>
+                    )}
+                    <label className="block text-slate-700 font-semibold">Thêm vào hợp đồng</label>
+                    <select
+                      value={pdfPicker.contractId}
+                      onChange={e => setPdfPicker({ ...pdfPicker, contractId: e.target.value })}
+                      className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900"
+                    >
+                      <option value="">-- Chọn hợp đồng --</option>
+                      {options.length > 0 && (
+                        <optgroup label="Đúng số hoặc đúng đối tác">
+                          {options.map(c => <option key={c.id} value={c.id}>{formatContractCode(c.code)} - {c.name}</option>)}
+                        </optgroup>
+                      )}
+                      <optgroup label="Hợp đồng khác">
+                        {own.filter(c => !options.includes(c)).map(c => <option key={c.id} value={c.id}>{formatContractCode(c.code)} - {c.partner}</option>)}
+                      </optgroup>
+                    </select>
+                    <div className="flex justify-end">
+                      <button
+                        disabled={!pdfPicker.contractId}
+                        onClick={() => { const c = own.find(x => x.id === pdfPicker.contractId); if (c) openImportFromPdf(c, r, pdfPicker.file); }}
+                        className="px-4 py-2 rounded-xl bg-blue-600 disabled:opacity-50 text-white font-semibold"
+                      >
+                        Tiếp tục
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {pdfPicker.file && !pdfPicker.step && (pdfPicker.error || r?.kind === 'unknown') && (
+                  <div className="space-y-2">
+                    {r?.kind === 'unknown' && <p className="text-amber-700 font-semibold">Web không nhận ra đây là hợp đồng hay hoá đơn.</p>}
+                    <button
+                      onClick={() => { const file = pdfPicker.file; closePdfPicker(); setContractModal({ open: true, data: blankContractForm(), file }); }}
+                      className="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 font-semibold"
+                    >
+                      Đính kèm file và tự nhập hợp đồng
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* MODAL 1: THÊM / SỬA HỢP ĐỒNG (CÓ THUẾ VAT & GỢI Ý 2 ĐỐI TÁC) */}
       {contractModal.open && (() => {
         const d = contractModal.data;
@@ -8070,17 +9089,19 @@ export default function App() {
                 <h3 className="text-sm font-bold text-slate-800">
                   {d?.id ? 'Chỉnh sửa Hợp đồng' : 'Thêm Hợp đồng Mới'}
                 </h3>
-                <button onClick={() => { setPartnerDropdownOpen(false); setContractModal({ open: false, data: null }); }} className="text-slate-400 hover:text-slate-700">
+                <button onClick={() => { pdfJobRef.current++; setPartnerDropdownOpen(false); setContractModal({ open: false, data: null }); }} className="text-slate-400 hover:text-slate-700">
                   <X size={18} />
                 </button>
               </div>
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  handleSaveContract(d);
+                  handleSaveContract(d, { file: contractModal.file, partnerInfo: contractModal.partnerInfo });
                 }}
                 className="p-5 space-y-3 text-xs max-h-[85vh] overflow-y-auto"
               >
+                {renderPdfBox('contract', contractModal)}
+
                 <div>
                   <label className="block text-slate-700 font-semibold mb-1">Số hợp đồng *</label>
                   <div className="flex items-center">
@@ -8117,8 +9138,20 @@ export default function App() {
                   />
                 </div>
 
+                <div>
+                  <label className="block text-slate-700 font-semibold mb-1">Loại hợp đồng</label>
+                  <select
+                    value={d.isSale ? 'sale' : 'buy'}
+                    onChange={e => setContractModal({ ...contractModal, data: { ...d, isSale: e.target.value === 'sale' } })}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
+                  >
+                    <option value="buy">Mua vào</option>
+                    <option value="sale">Bán ra (phế liệu...)</option>
+                  </select>
+                </div>
+
                 <div className="relative">
-                  <label className="block text-slate-700 font-semibold mb-1">Đối tác *</label>
+                  <label className="block text-slate-700 font-semibold mb-1">{d.isSale ? 'Người mua *' : 'Đối tác *'}</label>
                   <input
                     required
                     type="text"
@@ -8262,18 +9295,7 @@ export default function App() {
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">File hợp đồng (PDF/Word)</label>
-                  <input
-                    type="file"
-                    accept=".pdf,.doc,.docx"
-                    onChange={e => {
-                      const file = e.target.files?.[0];
-                      if (file) setContractModal({ ...contractModal, data: { ...d, fileName: file.name } });
-                    }}
-                    className="w-full text-[11px] text-slate-600 file:mr-2 file:py-1.5 file:px-2.5 file:rounded-lg file:border-0 file:bg-slate-200 file:text-slate-800 hover:file:bg-slate-300"
-                  />
-                </div>
+                {renderPartnerInfo(contractModal, setContractModal)}
 
                 <div>
                   <label className="block text-slate-700 font-semibold mb-1">Link file hợp đồng trên Google Drive (PDF/Scan)</label>
@@ -8299,14 +9321,15 @@ export default function App() {
                 <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
                   <button
                     type="button"
-                    onClick={() => { setPartnerDropdownOpen(false); setContractModal({ open: false, data: null }); }}
+                    onClick={() => { pdfJobRef.current++; setPartnerDropdownOpen(false); setContractModal({ open: false, data: null }); }}
                     className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium"
                   >
                     Hủy
                   </button>
                   <button
                     type="submit"
-                    className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold"
+                    disabled={!!contractModal.reading}
+                    className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-semibold"
                   >
                     Lưu hợp đồng
                   </button>
@@ -8327,18 +9350,21 @@ export default function App() {
               <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
                 <h3 className="text-sm font-bold text-slate-800">
                   {d?.id ? 'Sửa Đợt nhập vật tư' : 'Thêm Đợt nhập vật tư'}
+                  <span className="block text-[11px] font-medium text-slate-500 mt-0.5">HĐ {formatContractCode(activeContract.code)} • {activeContract.partner}</span>
                 </h3>
-                <button onClick={() => setImportModal({ open: false, data: null })} className="text-slate-400 hover:text-slate-700">
+                <button onClick={() => { pdfJobRef.current++; setImportModal({ open: false, data: null }); }} className="text-slate-400 hover:text-slate-700">
                   <X size={18} />
                 </button>
               </div>
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  handleSaveImport(d);
+                  handleSaveImport(d, { file: importModal.file, partnerInfo: importModal.partnerInfo });
                 }}
                 className="p-5 space-y-3 text-xs max-h-[85vh] overflow-y-auto"
               >
+                {renderPdfBox('invoice', importModal)}
+
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-slate-700 font-semibold mb-1">Ngày nhập *</label>
@@ -8481,17 +9507,7 @@ export default function App() {
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">File đính kèm (Hóa đơn / Biên bản)</label>
-                  <input
-                    type="file"
-                    onChange={e => {
-                      const file = e.target.files?.[0];
-                      if (file) setImportModal({ ...importModal, data: { ...d, fileName: file.name } });
-                    }}
-                    className="w-full text-[11px] text-slate-600 file:mr-2 file:py-1.5 file:px-2.5 file:rounded-lg file:border-0 file:bg-slate-200 file:text-slate-800"
-                  />
-                </div>
+                {renderPartnerInfo(importModal, setImportModal)}
 
                 <div>
                   <label className="block text-slate-700 font-semibold mb-1">Link Google Drive (Hóa đơn / Biên bản)</label>
@@ -8517,12 +9533,12 @@ export default function App() {
                 <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
                   <button
                     type="button"
-                    onClick={() => setImportModal({ open: false, data: null })}
+                    onClick={() => { pdfJobRef.current++; setImportModal({ open: false, data: null }); }}
                     className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-medium"
                   >
                     Hủy
                   </button>
-                  <button type="submit" className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold">
+                  <button type="submit" disabled={!!importModal.reading} className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-semibold">
                     Lưu đợt nhập
                   </button>
                 </div>
@@ -9304,7 +10320,7 @@ export default function App() {
 
       {registryModal.open && (() => {
         const { type, year, info } = registryModal;
-        const entries = collectSeriesEntries(type, orders).filter(e => e.year === Number(year)).sort((a, b) => a.n - b.n);
+        const entries = (info?.book?.entries || collectSeriesEntries(type, orders).filter(e => e.year === Number(year))).slice().sort((a, b) => a.n - b.n);
         const lastNo = Number(info?.lastNo || 0);
         const maxUsed = Math.max(Number(info?.maxUsed || 0), ...entries.map(e => e.n), 0);
         const takenMap = new Map();
@@ -9337,7 +10353,7 @@ export default function App() {
         const nextNo = Math.max(lastNo, maxUsed) + 1;
         const gapCount = rows.filter(r => r.kind === 'gap').length;
         const takenUnused = rows.filter(r => r.kind === 'taken').length;
-        const years = Array.from(new Set([new Date().getFullYear(), ...collectSeriesEntries(type, orders).map(e => e.year)])).sort((a, b) => b - a);
+        const years = Array.from(new Set([new Date().getFullYear(), ...(info?.book?.years || collectSeriesEntries(type, orders).map(e => e.year))])).sort((a, b) => b - a);
 
         const exportCsv = () => {
           const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
@@ -9444,12 +10460,12 @@ export default function App() {
                           <td className="px-3 py-1.5 font-mono font-semibold">{r.e.raw}</td>
                           <td className="px-3 py-1.5">{formatDate(r.e.date)}</td>
                           <td className="px-3 py-1.5">
-                            <button
+                            {visibleOrders.some(o => o.id === r.e.orderId) ? <button
                               onClick={() => { setRegistryModal(prev => ({ ...prev, open: false })); setActiveOrderId(r.e.orderId); setView('order_detail'); }}
                               className="text-blue-700 hover:underline font-semibold"
                             >
                               {r.e.orderNumber || '---'}
-                            </button>
+                            </button> : <span className="font-semibold">{r.e.orderNumber || '---'}</span>}
                             {r.e.roundName ? <span className="text-slate-500"> • {r.e.roundName}</span> : null}
                           </td>
                           <td className="px-3 py-1.5">{r.e.createdByName}</td>
