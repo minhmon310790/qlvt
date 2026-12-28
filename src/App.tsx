@@ -8345,8 +8345,8 @@ export default function App() {
                       <p style={{ textIndent: '1.27cm' }}>- Tiến độ giao: <em>{settlementPrintModal.progressComment}</em></p>
                       <p style={{ textIndent: '1.27cm' }}>2. Về giá trị thực hiện:</p>
                       <div className="flex justify-between items-baseline gap-3" style={{ paddingLeft: '1.27cm' }}>
-                        <span>- Giá trị ký hợp đồng (Đã bao gồm VAT):</span>
-                        <span className="tabular-nums whitespace-nowrap">{formatNumberPlain(cVat.grandTotal)} (đồng)</span>
+                        <span>- Giá trị sau điều chỉnh hợp đồng (Đã bao gồm VAT):</span>
+                        <span className="tabular-nums whitespace-nowrap">{formatNumberPlain(execGrandTotal)} (đồng)</span>
                       </div>
                       <div className="flex justify-between items-baseline gap-3" style={{ paddingLeft: '1.27cm' }}>
                         <span>- Giá trị Thực hiện hợp đồng (Đã bao gồm VAT):</span>
